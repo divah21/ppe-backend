@@ -11,8 +11,8 @@ type Agent = ReturnType<typeof request.agent>;
 const codeFor = (secret: string, offset = 0) => hotp(base32Decode(secret), timeStep() + offset);
 
 const setRequired = (on: boolean) =>
-  models.Setting.destroy({ where: { category: 'security', key: 'twoFactorAuth' } }).then(() =>
-    on ? models.Setting.create({ category: 'security', key: 'twoFactorAuth', value: 'true', valueType: 'boolean' }) : undefined
+  models.Setting.destroy({ where: { category: 'security', key: 'requireTwoFactor' } }).then(() =>
+    on ? models.Setting.create({ category: 'security', key: 'requireTwoFactor', value: 'true', valueType: 'boolean' }) : undefined
   );
 
 const login = (agent: Agent, username: string, password = PASSWORD) =>
@@ -124,6 +124,40 @@ describe('two-factor sign-in', () => {
     expect(await models.AuditLog.count({ where: { userId: user.id, action: 'MFA_FAILED' } })).toBe(5);
   });
 
+  it('counts guesses sent in parallel against the same five tries', async () => {
+    const user = await fx.user('stores');
+    await enrolFromAccount(await signIn(user.username));
+    const agent = request.agent(app);
+    await login(agent, user.username);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => write(agent, 'post', '/api/v2/auth/mfa/verify').send({ code: '000000' }))
+    );
+    expect(results.filter((r) => r.status === 422).length).toBeLessThanOrEqual(4);
+    expect(await models.AuditLog.count({ where: { userId: user.id, action: 'MFA_FAILED' } })).toBeLessThanOrEqual(5);
+  });
+
+  it('ends classic sessions once the account has 2FA', async () => {
+    const user = await fx.user('stores');
+    const classic = await request(app).post('/api/v1/auth/login').set('Origin', ORIGIN).send({ username: user.username, password: PASSWORD });
+    expect(classic.status).toBe(200);
+    await enrolFromAccount(await signIn(user.username));
+    const refresh = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Origin', ORIGIN)
+      .send({ refreshToken: classic.body.data.refreshToken });
+    expect(refresh.status).toBe(401);
+  });
+
+  it('ignores the old two-factor toggle the classic settings page wrote', async () => {
+    await models.Setting.create({ category: 'security', key: 'twoFactorAuth', value: 'true', valueType: 'boolean' });
+    try {
+      const user = await fx.user('stores');
+      expect((await login(request.agent(app), user.username)).body.data.username).toBe(user.username);
+    } finally {
+      await models.Setting.destroy({ where: { category: 'security', key: 'twoFactorAuth' } });
+    }
+  });
+
   it('needs the password to turn 2FA off or replace recovery codes', async () => {
     const user = await fx.user('stores');
     const agent = await signIn(user.username);
@@ -135,6 +169,7 @@ describe('two-factor sign-in', () => {
     expect(off.status).toBe(200);
     expect(off.body.data.enabled).toBe(false);
     expect((await login(request.agent(app), user.username)).body.data.username).toBe(user.username);
+    expect((await write(agent, 'post', '/api/v2/auth/mfa/disable').send({ password: PASSWORD })).status).toBe(409);
   });
 });
 
@@ -152,12 +187,12 @@ describe('when the admin requires two-factor sign-in', () => {
     const other = await fx.user('stores');
     const otherAgent = await signIn(other.username);
 
-    const refused = await write(adminAgent, 'put', '/api/v2/settings/security').send({ twoFactorAuth: true });
+    const refused = await write(adminAgent, 'put', '/api/v2/settings/security').send({ requireTwoFactor: true });
     expect(refused.status).toBe(422);
-    expect(refused.body.error.details.fieldErrors.twoFactorAuth[0]).toMatch(/your own account first/);
+    expect(refused.body.error.details.fieldErrors.requireTwoFactor[0]).toMatch(/your own account first/);
 
     await enrolFromAccount(adminAgent);
-    const on = await write(adminAgent, 'put', '/api/v2/settings/security').send({ twoFactorAuth: true });
+    const on = await write(adminAgent, 'put', '/api/v2/settings/security').send({ requireTwoFactor: true });
     expect(on.status).toBe(200);
     expect((await otherAgent.get('/api/v2/auth/me')).status).toBe(401);
     expect((await adminAgent.get('/api/v2/auth/me')).status).toBe(200);

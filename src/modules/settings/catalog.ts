@@ -160,7 +160,8 @@ export const CATALOG: readonly SettingCategory[] = [
       bool('requireNumber', { label: 'Require a number', description: 'Passwords need 0–9' }, true),
       bool('requireSpecialChar', { label: 'Require a symbol', description: 'Passwords need a symbol such as !' }, true),
       bool(
-        'twoFactorAuth',
+        // Not the old twoFactorAuth key: that one was written by a toggle that did nothing
+        'requireTwoFactor',
         {
           label: 'Require two-factor sign-in',
           description: 'Everyone must use an authenticator app at sign-in. People without one set it up at their next sign-in.',

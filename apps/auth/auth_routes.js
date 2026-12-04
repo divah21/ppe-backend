@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { isMfaEnabled, mfaRequired } = require('../../src/modules/auth/mfa');
+const { secondStepFor } = require('../../src/modules/auth/mfa');
 const { User, Role, Employee, Section, Department, JobTitle, CostCenter } = require('../../models');
 const { generateAccessToken, generateRefreshToken, verifyToken, passwordVersion, matchesPasswordVersion } = require('../../helpers/jwt_helpers');
 const { authenticate } = require('../../middlewares/auth_middleware');
@@ -70,7 +70,7 @@ router.post('/login', loginValidation, validate, async (req, res, next) => {
     }
 
     // The classic sign-in has no second step, so accounts that need one use the v2 sign-in
-    if ((await isMfaEnabled(user.id)) || (await mfaRequired())) {
+    if (await secondStepFor(user.id)) {
       return res.status(403).json({
         success: false,
         message: 'This account uses two-factor sign-in. Sign in at /v2/login.'
@@ -161,6 +161,14 @@ router.post('/refresh', async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'User not found or inactive'
+      });
+    }
+
+    // A classic session from before two-factor was turned on or required ends here
+    if (await secondStepFor(user.id)) {
+      return res.status(401).json({
+        success: false,
+        message: 'This account uses two-factor sign-in. Sign in at /v2/login.'
       });
     }
 

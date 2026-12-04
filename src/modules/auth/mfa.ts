@@ -49,16 +49,22 @@ const encrypt = (userId: string, secret: string) => {
 
 const decrypt = (userId: string, stored: string) => {
   const [, iv, tag, data] = stored.split('.').map((p) => Buffer.from(p, 'base64url'));
-  const decipher = createDecipheriv('aes-256-gcm', key(), iv!).setAAD(Buffer.from(userId));
-  decipher.setAuthTag(tag!);
-  return Buffer.concat([decipher.update(data!), decipher.final()]).toString('utf8');
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key(), iv!).setAAD(Buffer.from(userId));
+    decipher.setAuthTag(tag!);
+    return Buffer.concat([decipher.update(data!), decipher.final()]).toString('utf8');
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    // MFA_ENCRYPTION_KEY changed since this secret was saved; an admin reset is the way back
+    throw new AppError('CONFLICT', 'Your two-factor sign-in cannot be checked. Ask an administrator to reset it.');
+  }
 };
 
 export const mfaAvailable = () => config.mfaKey !== null;
 
 /** The admin's "require two-factor sign-in for everyone" switch. */
 export const mfaRequired = async () => {
-  const row = await models.Setting.findOne({ where: { category: 'security', key: 'twoFactorAuth' }, attributes: ['value'] });
+  const row = await models.Setting.findOne({ where: { category: 'security', key: 'requireTwoFactor' }, attributes: ['value'] });
   return row?.value === 'true';
 };
 
@@ -73,6 +79,16 @@ const loadMfa = async (userId: string, t?: Transaction) => {
 };
 
 export const isMfaEnabled = async (userId: string) => !!(await loadMfa(userId))?.enabled_at;
+
+/**
+ * The step a correct password leads to: a code for accounts with 2FA, setting it up when it is
+ * required (and the server can store secrets), or none. Shared by the v2 and classic sign-ins.
+ */
+export const secondStepFor = async (userId: string): Promise<'verify' | 'enrol' | null> => {
+  const [enabled, required] = await Promise.all([isMfaEnabled(userId), mfaRequired()]);
+  if (enabled) return 'verify';
+  return required && mfaAvailable() ? 'enrol' : null;
+};
 
 export const mfaStatus = async (userId: string) => {
   const [row] = await sequelize.query<{ enabled_at: Date | null; left: string }>(
@@ -179,11 +195,13 @@ export const regenerateRecoveryCodes = (userId: string) =>
   });
 
 /** Turns 2FA off for a user; the next sign-in asks them to set it up again when it is required. */
-export const removeMfa = async (userId: string) => {
-  const [, meta] = await sequelize.query('DELETE FROM user_mfa WHERE user_id = :userId', { replacements: { userId } });
-  await sequelize.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = :userId', { replacements: { userId } });
-  return ((meta as { rowCount?: number } | undefined)?.rowCount ?? 0) > 0;
-};
+export const removeMfa = (userId: string) =>
+  sequelize.transaction(async (transaction) => {
+    const opts = { replacements: { userId }, transaction };
+    const [, meta] = await sequelize.query('DELETE FROM user_mfa WHERE user_id = :userId', opts);
+    await sequelize.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = :userId', opts);
+    return ((meta as { rowCount?: number } | undefined)?.rowCount ?? 0) > 0;
+  });
 
 /** Users who still have a live session but no second factor, for when the admin makes it required. */
 export const usersWithoutMfa = async () =>
@@ -257,8 +275,11 @@ const countAttempt = (challenge: Challenge, spend: boolean) => {
   return MAX_ATTEMPTS - entry.count;
 };
 
+/**
+ * Takes one of the challenge's five tries before the code is checked, so guesses sent in
+ * parallel cannot all pass the count. Returns the tries left after this one.
+ */
+export const takeAttempt = (challenge: Challenge) => countAttempt(challenge, false);
+
 /** A challenge works for one successful sign-in only. */
 export const spendChallenge = (challenge: Challenge) => countAttempt(challenge, true);
-
-/** Counts a wrong code and returns how many are left; at none the password must be entered again. */
-export const failChallenge = (challenge: Challenge) => countAttempt(challenge, false);

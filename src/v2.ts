@@ -58,9 +58,10 @@ export const createV2Router = () => {
 export const prepareV2 = async () => {
   // v1 records transfers too, so this runs even when v2 itself is not configured
   await ensureTransferSchema();
+  // The v1 sign-in reads these too
+  await ensureMfaTables();
   if (configError) return;
   await ensureSessionTable();
-  await ensureMfaTables();
   await ensureIndexes(sequelize);
   await purgeStaleSessions();
 };

@@ -103,10 +103,10 @@ const applyBackupSchedule = async () => {
 /** Requiring 2FA must not lock the admin out, so they need it themselves first. */
 const assertCanRequireMfa = async (userId: string) => {
   if (!mfaAvailable()) {
-    throw fieldError('twoFactorAuth', 'Two-factor sign-in needs MFA_ENCRYPTION_KEY set on the server first');
+    throw fieldError('requireTwoFactor', 'Two-factor sign-in needs MFA_ENCRYPTION_KEY set on the server first');
   }
   if (!(await isMfaEnabled(userId))) {
-    throw fieldError('twoFactorAuth', 'Turn on two-factor sign-in for your own account first, from your account menu');
+    throw fieldError('requireTwoFactor', 'Turn on two-factor sign-in for your own account first, from your account menu');
   }
 };
 
@@ -115,7 +115,7 @@ export const updateCategory = async (req: Request, key: string, body: unknown, u
   if (!category) throw notFound('Settings group');
   const values = categoryBody(category).parse(body) as Record<string, SettingValue | undefined>;
   if (Array.isArray(values.allowedAdditionalItemIds)) await assertPpeItemsExist(values.allowedAdditionalItemIds);
-  const requiringMfa = key === 'security' && values.twoFactorAuth === true && !(await mfaRequired());
+  const requiringMfa = key === 'security' && values.requireTwoFactor === true && !(await mfaRequired());
   if (requiringMfa) await assertCanRequireMfa(userId);
 
   const changed = await inTransaction(async (t) => {

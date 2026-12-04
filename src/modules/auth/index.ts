@@ -18,20 +18,20 @@ import { createSession, revokeSession, revokeUserSessions, rotateSession } from 
 import {
   clearChallenge,
   confirmEnrolment,
-  failChallenge,
-  isMfaEnabled,
   issueChallenge,
-  mfaAvailable,
   mfaRequired,
   mfaStatus,
   peekChallenge,
   readChallenge,
+  secondStepFor,
   regenerateRecoveryCodes,
   removeMfa,
   spendChallenge,
   startEnrolment,
+  takeAttempt,
   verifySecondFactor,
   type Challenge,
+  type ChallengeStage,
 } from './mfa';
 import { changePasswordBody, loginBody, mfaCodeBody, passwordConfirmBody } from './schemas';
 import { toMe, verifyCredentials } from './service';
@@ -86,9 +86,8 @@ router.post(
     if (!found.isActive) throw new AppError('FORBIDDEN', 'This account is inactive. Contact your administrator.');
 
     // The password alone does not start a session when a second step is on or required
-    const [enabled, required] = await Promise.all([isMfaEnabled(found.id), mfaRequired()]);
-    if (enabled || (required && mfaAvailable())) {
-      const stage = enabled ? 'verify' : 'enrol';
+    const stage = await secondStepFor(found.id);
+    if (stage) {
       issueChallenge(res, found.id, stage);
       return ok(res, { mfa: stage });
     }
@@ -96,14 +95,15 @@ router.post(
   })
 );
 
-// Wrong second-step codes, per account, on top of the five allowed per challenge
+// Wrong second-step codes per account and client, on top of the five allowed per challenge. Keyed on
+// the client too, so someone else who knows the password cannot lock the owner out.
 const mfaLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
-  keyGenerator: (req) => `v2-mfa:${peekChallenge(req)?.userId ?? req.ip}`,
+  keyGenerator: (req) => `v2-mfa:${peekChallenge(req)?.userId ?? ''}:${req.ip}`,
   handler: (_req, res) =>
     res.status(429).json({
       error: { code: 'RATE_LIMITED', message: 'Too many wrong codes for this account. Try again in 15 minutes.' },
@@ -122,18 +122,6 @@ const accountMfaLimiter = rateLimit({
     res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many failed attempts. Try again in 15 minutes.' } }),
 });
 
-const wrongCode = async (req: Request, res: Response, challenge: Challenge): Promise<never> => {
-  const left = failChallenge(challenge);
-  await audit(req, 'MFA_FAILED', 'User', challenge.userId, { stage: challenge.stage }, challenge.userId);
-  if (left <= 0) {
-    clearChallenge(res);
-    throw new AppError('UNAUTHENTICATED', 'Too many wrong codes. Enter your username and password again.');
-  }
-  throw new AppError('VALIDATION_FAILED', 'That code is not right. Try the latest code from your app.', {
-    fieldErrors: { code: ['That code is not right'] },
-  });
-};
-
 const activeUserId = async (challenge: Challenge) => {
   const user = await models.User.findByPk(challenge.userId, { attributes: ['id', 'username', 'isActive'] });
   if (!user?.isActive) throw new AppError('UNAUTHENTICATED', 'Your sign-in has expired. Enter your username and password again.');
@@ -150,19 +138,43 @@ router.post(
   })
 );
 
+/**
+ * Checks a second-step code against the sign-in challenge. The try is counted before the check,
+ * so parallel guesses share the five allowed; a correct code spends the challenge.
+ */
+const checkChallengeCode = async <T>(
+  req: Request,
+  res: Response,
+  stage: ChallengeStage,
+  check: (userId: string, code: string) => Promise<T | null>
+) => {
+  const challenge = readChallenge(req, stage);
+  const { code } = parse(mfaCodeBody, req.body);
+  const left = takeAttempt(challenge);
+  await activeUserId(challenge);
+  const result = await check(challenge.userId, code);
+  if (result === null) {
+    await audit(req, 'MFA_FAILED', 'User', challenge.userId, { stage }, challenge.userId);
+    if (left <= 0) {
+      clearChallenge(res);
+      throw new AppError('UNAUTHENTICATED', 'Too many wrong codes. Enter your username and password again.');
+    }
+    throw new AppError('VALIDATION_FAILED', 'That code is not right. Try the latest code from your app.', {
+      fieldErrors: { code: ['That code is not right'] },
+    });
+  }
+  spendChallenge(challenge);
+  clearChallenge(res);
+  return { userId: challenge.userId, result };
+};
+
 router.post(
   '/mfa/enrol',
   mfaLimiter,
   route(async (req, res) => {
-    const challenge = readChallenge(req, 'enrol');
-    const { code } = parse(mfaCodeBody, req.body);
-    await activeUserId(challenge);
-    const recoveryCodes = await confirmEnrolment(challenge.userId, code);
-    if (!recoveryCodes) return wrongCode(req, res, challenge);
-    spendChallenge(challenge);
-    clearChallenge(res);
-    await audit(req, 'MFA_ENROLLED', 'User', challenge.userId, { during: 'sign-in' }, challenge.userId);
-    const me = await signIn(req, res, challenge.userId, { mfa: 'enrolled' });
+    const { userId, result: recoveryCodes } = await checkChallengeCode(req, res, 'enrol', confirmEnrolment);
+    await audit(req, 'MFA_ENROLLED', 'User', userId, { during: 'sign-in' }, userId);
+    const me = await signIn(req, res, userId, { mfa: 'enrolled' });
     res.set('Cache-Control', 'no-store');
     return ok(res, { me, recoveryCodes });
   })
@@ -172,15 +184,9 @@ router.post(
   '/mfa/verify',
   mfaLimiter,
   route(async (req, res) => {
-    const challenge = readChallenge(req, 'verify');
-    const { code } = parse(mfaCodeBody, req.body);
-    await activeUserId(challenge);
-    const method = await verifySecondFactor(challenge.userId, code);
-    if (!method) return wrongCode(req, res, challenge);
-    spendChallenge(challenge);
-    clearChallenge(res);
-    if (method === 'recovery') await audit(req, 'MFA_RECOVERY_CODE_USED', 'User', challenge.userId, {}, challenge.userId);
-    return ok(res, await signIn(req, res, challenge.userId, { mfa: method }));
+    const { userId, result: method } = await checkChallengeCode(req, res, 'verify', verifySecondFactor);
+    if (method === 'recovery') await audit(req, 'MFA_RECOVERY_CODE_USED', 'User', userId, {}, userId);
+    return ok(res, await signIn(req, res, userId, { mfa: method }));
   })
 );
 
@@ -285,7 +291,7 @@ router.post(
   route(async (req, res) => {
     if (await mfaRequired()) throw new AppError('CONFLICT', 'Your administrator requires two-factor sign-in, so it cannot be turned off');
     await confirmPassword(req);
-    await removeMfa(getAuth(req).userId);
+    if (!(await removeMfa(getAuth(req).userId))) throw new AppError('CONFLICT', 'Two-factor sign-in is not on for this account');
     await audit(req, 'MFA_DISABLED', 'User', getAuth(req).userId);
     return ok(res, await mfaStatus(getAuth(req).userId));
   })
