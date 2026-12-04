@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { CookieOptions, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { QueryTypes, type Transaction } from 'sequelize';
@@ -114,7 +114,8 @@ const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const RECOVERY_COUNT = 10;
 
 const normaliseRecovery = (code: string) => code.toLowerCase().replace(/[^a-z0-9]/g, '');
-const hashRecovery = (code: string) => createHash('sha256').update(normaliseRecovery(code)).digest('hex');
+// Keyed, so a copy of the table alone is not enough to guess codes offline
+const hashRecovery = (code: string) => createHmac('sha256', key()).update(normaliseRecovery(code)).digest('hex');
 
 const newRecoveryCode = () => {
   const chars = Array.from({ length: 10 }, () => RECOVERY_ALPHABET[randomInt(RECOVERY_ALPHABET.length)]).join('');

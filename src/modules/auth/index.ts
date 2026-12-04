@@ -110,6 +110,18 @@ const mfaLimiter = rateLimit({
     }),
 });
 
+// Wrong passwords or codes on the account's own two-factor settings, per signed-in user
+const accountMfaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `v2-mfa-account:${req.auth?.userId ?? req.ip}`,
+  handler: (_req, res) =>
+    res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many failed attempts. Try again in 15 minutes.' } }),
+});
+
 const wrongCode = async (req: Request, res: Response, challenge: Challenge): Promise<never> => {
   const left = failChallenge(challenge);
   await audit(req, 'MFA_FAILED', 'User', challenge.userId, { stage: challenge.stage }, challenge.userId);
@@ -245,7 +257,7 @@ router.post(
 router.post(
   '/mfa/setup/confirm',
   authenticate,
-  authFloodLimiter,
+  accountMfaLimiter,
   route(async (req, res) => {
     const { userId, sessionId } = getAuth(req);
     const { code } = parse(mfaCodeBody, req.body);
@@ -269,7 +281,7 @@ const confirmPassword = async (req: Request) => {
 router.post(
   '/mfa/disable',
   authenticate,
-  authFloodLimiter,
+  accountMfaLimiter,
   route(async (req, res) => {
     if (await mfaRequired()) throw new AppError('CONFLICT', 'Your administrator requires two-factor sign-in, so it cannot be turned off');
     await confirmPassword(req);
@@ -282,7 +294,7 @@ router.post(
 router.post(
   '/mfa/recovery-codes',
   authenticate,
-  authFloodLimiter,
+  accountMfaLimiter,
   route(async (req, res) => {
     await confirmPassword(req);
     const recoveryCodes = await regenerateRecoveryCodes(getAuth(req).userId);
