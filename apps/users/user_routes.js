@@ -7,7 +7,7 @@ const { auditLog } = require('../../middlewares/audit_middleware');
 const { body, param } = require('express-validator');
 const { validate } = require('../../middlewares/validation_middleware');
 const { Op } = require('sequelize');
-const { sendUserCredentialsEmail, sendPasswordResetEmail, sendPasswordResetRequestToAdmin } = require('../../helpers/email_helper');
+const { sendUserCredentialsEmail, sendPasswordResetEmail } = require('../../helpers/email_helper');
 
 // Helper to include employee with full details
 const employeeInclude = {

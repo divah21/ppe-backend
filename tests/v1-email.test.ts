@@ -82,6 +82,14 @@ describe('plain email layout', () => {
     expect(text).not.toMatch(/<[a-z]/i);
   });
 
+  it('shows a temporary password exactly as set, in both parts', async () => {
+    const { html, text } = await captured(() =>
+      mail.sendPasswordResetEmail({ firstName: 'Ann', lastName: 'Lee', email: 'ann@example.test', username: 'alee' }, 'Pa<ss>&w0rd')
+    );
+    expect(html).toContain('Pa&lt;ss&gt;&amp;w0rd');
+    expect(text).toContain('Temporary password | Pa<ss>&w0rd');
+  });
+
   it('decodes escaped values in the text part without reintroducing markup', () => {
     expect(mail.htmlToText('<p>O&#39;Neil &amp; Co &lt;b&gt;</p><p>Next</p>')).toBe("O'Neil & Co <b>\nNext");
   });

@@ -980,20 +980,17 @@ router.post(
               include: [{ model: Employee, as: 'employee' }]
             });
 
-            for (const item of lowStockItems) {
-              for (const storesUser of storesUsers) {
-                const email = storesUser.employee?.email || storesUser.email;
-                if (email) {
-                  await sendLowStockAlert({
-                    storesPersonName: storesUser.employee?.fullName || storesUser.username,
-                    storesPersonEmail: email,
-                    itemName: item.itemName,
-                    currentStock: item.currentStock,
-                    reorderLevel: item.reorderLevel,
-                    size: item.size
-                  });
-                }
-              }
+            const emails = [...new Set(storesUsers.map(u => u.employee?.email || u.email).filter(Boolean))];
+            if (emails.length > 0) {
+              await sendLowStockAlert(
+                lowStockItems.map(item => ({
+                  name: escapeHtml(item.size ? `${item.itemName} (${item.size})` : item.itemName),
+                  itemCode: '',
+                  currentStock: item.currentStock,
+                  minStockLevel: item.reorderLevel
+                })),
+                emails
+              );
             }
           }
         } catch (emailError) {
@@ -1091,7 +1088,7 @@ router.post(
           if (pending.length === 0) {
             await sendPPEReadyForCollection(request, toEmailRecipient(request.targetEmployee || request.employee), allocatedItems);
           } else {
-            const recipient = toEmailRecipient(request.targetEmployee || request.employee);
+            const recipient = toEmailRecipient(request.targetEmployee || request.employee || { firstName: 'Visitor', lastName: '' });
             await sendPartiallyFulfilledEmail(request.targetEmployee?.email || request.employee?.email, request, recipient, allocatedItems, pendingLines);
           }
         } catch (empEmailErr) {
@@ -1108,7 +1105,7 @@ router.post(
               if (sectionReps && sectionReps.length > 0) {
                 const recipients = sectionReps.map(u => u.employee?.email || u.email).filter(Boolean);
                 if (recipients.length > 0) {
-                  const employee = request.targetEmployee || request.employee || {};
+                  const employee = request.targetEmployee || request.employee || { firstName: 'a visitor', lastName: '' };
                   await sendRequestProcessedEmail(recipients, request, { ...toEmailRecipient(employee), worksNumber: escapeHtml(employee.worksNumber || 'N/A') }, allocatedItems, pendingLines);
                 }
               }

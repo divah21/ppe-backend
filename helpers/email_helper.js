@@ -227,6 +227,11 @@ const sendEmployeeOnboardedEmail = async (employee) => {
   }, 'EMPLOYEE_ONBOARDED');
 };
 
+/*
+ * The three account emails below take plain text from their v1 callers and escape it here,
+ * so a password like "a<b&c" arrives exactly as set.
+ */
+
 /**
  * Send email when employee is promoted to system user with credentials
  */
@@ -234,12 +239,12 @@ const sendUserCredentialsEmail = async (user, temporaryPassword, roles) => {
   const rolesList = Array.isArray(roles) ? roles.join(', ') : roles;
 
   const content = `
-    ${paragraph(`Hello ${user.firstName} ${user.lastName},`)}
+    ${paragraph(`Hello ${escapeHtml(user.firstName)} ${escapeHtml(user.lastName)},`)}
     ${paragraph(`You now have access to the ${SYSTEM_NAME}.`)}
     ${createInfoBox(null, [
-      { label: 'Username', value: user.username },
-      { label: 'Temporary password', value: temporaryPassword },
-      { label: 'Role', value: rolesList },
+      { label: 'Username', value: escapeHtml(user.username) },
+      { label: 'Temporary password', value: escapeHtml(temporaryPassword) },
+      { label: 'Role', value: escapeHtml(rolesList) },
     ])}
     ${paragraph('You will be asked to choose a new password when you first sign in.')}
   `;
@@ -259,9 +264,10 @@ const sendPasswordResetRequestToAdmin = async (user, adminEmails) => {
   const content = `
     ${paragraph('Someone asked to reset the password for this account.')}
     ${createInfoBox(null, [
-      { label: 'User', value: `${user.firstName} ${user.lastName}` },
-      { label: 'Email', value: user.email },
-      { label: 'Works number', value: user.worksNumber || 'N/A' },
+      { label: 'User', value: escapeHtml(user.name) },
+      { label: 'Username', value: escapeHtml(user.username) },
+      { label: 'Email', value: escapeHtml(user.email || 'Not specified') },
+      { label: 'Reason', value: escapeHtml(user.reason || 'None given') },
       { label: 'Requested', value: formatDate(new Date()) },
     ])}
     ${paragraph('If the request is genuine, reset the password from Users &amp; roles.')}
@@ -270,7 +276,7 @@ const sendPasswordResetRequestToAdmin = async (user, adminEmails) => {
   return sendEmail({
     from: DEFAULT_FROM,
     to: recipientList(adminEmails),
-    subject: `Password reset request - ${user.firstName} ${user.lastName}`,
+    subject: `Password reset request - ${user.name}`,
     html: getEmailTemplate('Password reset request', content, createActionButton(`${FRONTEND_URL}/v2/admin/users`, 'Open Users &amp; roles')),
   }, 'PASSWORD_RESET_REQUEST');
 };
@@ -280,11 +286,11 @@ const sendPasswordResetRequestToAdmin = async (user, adminEmails) => {
  */
 const sendPasswordResetEmail = async (user, newPassword) => {
   const content = `
-    ${paragraph(`Hello ${user.firstName} ${user.lastName},`)}
+    ${paragraph(`Hello ${escapeHtml(user.firstName)} ${escapeHtml(user.lastName)},`)}
     ${paragraph('An administrator has reset your password.')}
     ${createInfoBox(null, [
-      { label: 'Username', value: user.username },
-      { label: 'Temporary password', value: newPassword },
+      { label: 'Username', value: escapeHtml(user.username) },
+      { label: 'Temporary password', value: escapeHtml(newPassword) },
     ])}
     ${paragraph('You will be asked to choose a new password when you next sign in.')}
   `;
@@ -450,7 +456,7 @@ const sendLowStockAlert = async (items, recipients) => {
     ${paragraph(`${items.length} PPE item(s) are at or below their minimum stock level.`)}
     ${createTable(
       ['Item', 'Code', 'In stock', 'Minimum'],
-      items.map((item) => [item.name, item.itemCode, item.currentStock, item.minStockLevel])
+      items.map((item) => [item.name, item.itemCode || '-', item.currentStock, item.minStockLevel])
     )}
     ${paragraph('Please reorder these items before they run out.')}
   `;

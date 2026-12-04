@@ -590,24 +590,33 @@ router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', '
               include: [{ model: Employee, as: 'employee' }]
             });
 
-            const ppeItems = updatedRequest.items?.map(item => ({
-              name: item.ppeItem?.name || 'Unknown Item',
-              quantity: item.quantity
-            })) || [];
+            const target = updatedRequest.targetEmployee;
+            const requestForEmail = {
+              id: request.id,
+              requestNumber: request.requestNumber,
+              createdAt: request.createdAt,
+              reason: request.comment ? escapeHtml(request.comment) : null,
+              items: (updatedRequest.items || []).map(item => ({
+                name: escapeHtml(item.ppeItem?.name || 'PPE item'),
+                quantity: item.quantity,
+                size: item.size ? escapeHtml(item.size) : null
+              }))
+            };
+            const employeeForEmail = {
+              ...toEmailRecipient(target || { firstName: 'Visitor', lastName: '' }),
+              worksNumber: escapeHtml(target?.worksNumber || 'N/A'),
+              section: escapeHtml(section?.name || 'N/A'),
+              department: escapeHtml(section?.department?.name || 'N/A')
+            };
 
             for (const hodUser of hodUsers) {
               const hodEmail = hodUser.employee?.email || hodUser.email;
               if (hodEmail) {
-                await sendRequestSubmittedToHOD({
-                  hodName: hodUser.employee?.fullName || hodUser.username,
-                  hodEmail,
-                  employeeName: updatedRequest.targetEmployee?.fullName || 'Unknown Employee',
-                  sectionName: section?.name || 'Unknown Section',
-                  departmentName: section?.department?.name || 'Unknown Department',
-                  requestType: request.requestType,
-                  ppeItems,
-                  requestId: request.id
-                });
+                await sendRequestSubmittedToHOD(
+                  requestForEmail,
+                  employeeForEmail,
+                  { ...toEmailRecipient(hodUser.employee || { firstName: hodUser.username, lastName: '' }), email: hodEmail }
+                );
               }
             }
           }
@@ -1118,7 +1127,7 @@ router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), auditLo
         await sendPPEReadyForCollection(request, toEmailRecipient(request.targetEmployee || request.employee), allocatedItems);
       } else {
         const pendingLines = pending.map(p => ({ ppeName: escapeHtml(p.name), quantity: p.requested, size: escapeHtml(p.size || 'N/A') }));
-        const recipient = toEmailRecipient(request.targetEmployee || request.employee);
+        const recipient = toEmailRecipient(request.targetEmployee || request.employee || { firstName: 'Visitor', lastName: '' });
         await sendPartiallyFulfilledEmail(request.targetEmployee?.email || request.employee?.email, request, recipient, allocatedItems, pendingLines);
       }
     } catch (emailErr) {

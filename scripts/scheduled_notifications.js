@@ -45,11 +45,10 @@ const {
 const RENEWAL_WARNING_DAYS = 10; // Send reminders for renewals due in 10 days or less
 const CRITICAL_STOCK_THRESHOLD = 0.3; // 30% of min level = critical
 
-/** The shared sender, with a console line for the cron log. */
+/** The shared sender, with a console line for the cron log; it already logs failures. */
 const sendEmail = async (mailOptions, emailType) => {
   const result = await sendHelperEmail(mailOptions, emailType);
   if (result.success) console.log(`${emailType} email sent to: ${mailOptions.to}`);
-  else console.error(`Failed to send ${emailType} email to ${mailOptions.to}:`, result.error);
   return result;
 };
 
