@@ -3,7 +3,7 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
-import { openInviteSql } from '../../core/password-tokens';
+import { openLinkSql } from '../../core/password-tokens';
 import { revokeUserSessions } from '../../core/sessions';
 import { roleLabel } from '../roles/service';
 import { unusablePassword } from './access';
@@ -39,7 +39,7 @@ const userIncludes = (roleName?: string): Includeable[] => [
 ];
 
 /** An open invite marks an account whose holder has not set a password yet. */
-const inviteStatus = (expiresAt: unknown) => {
+const linkStatus = (expiresAt: unknown) => {
   if (!expiresAt) return null;
   const at = new Date(expiresAt as string | Date);
   return { expiresAt: at, expired: at.getTime() <= Date.now() };
@@ -47,7 +47,10 @@ const inviteStatus = (expiresAt: unknown) => {
 
 const userAttributes = () => ({
   exclude: ['passwordHash'],
-  include: [[literal(openInviteSql('"User"."id"')), 'inviteExpiresAt']] as [ReturnType<typeof literal>, string][],
+  include: [
+    [literal(openLinkSql('"User"."id"', 'invite')), 'inviteExpiresAt'],
+    [literal(openLinkSql('"User"."id"', 'reset')), 'resetExpiresAt'],
+  ] as [ReturnType<typeof literal>, string][],
 });
 
 const ref = (row: Row | null | undefined) => (row ? { id: row.id as string, name: row.name as string } : null);
@@ -67,7 +70,9 @@ export const toUser = (row: Row) => {
     mustChangePassword: !!row.mustChangePassword,
     lastLogin: (row.lastLogin as Date | null) ?? null,
     createdAt: row.createdAt as Date,
-    invite: inviteStatus(row.get?.('inviteExpiresAt') ?? row.inviteExpiresAt),
+    invite: linkStatus(row.get?.('inviteExpiresAt')),
+    /** An emailed reset link not used yet; the account has no usable password meanwhile */
+    resetLink: linkStatus(row.get?.('resetExpiresAt')),
     employee: employee
       ? {
           id: employee.id as string,
