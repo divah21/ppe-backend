@@ -4,8 +4,10 @@ import { ZodError } from 'zod';
 import { audit } from '../../core/audit';
 import { config } from '../../core/config';
 import { inTransaction, models, type Row } from '../../core/db';
-import { notFound } from '../../core/errors';
+import { fieldError, notFound } from '../../core/errors';
 import { logger } from '../../core/logger';
+import { revokeUserSessions } from '../../core/sessions';
+import { isMfaEnabled, mfaAvailable, mfaRequired, usersWithoutMfa } from '../auth/mfa';
 import { CATALOG, categoryBody, findCategory, storedTypeOf, type SettingDef, type SettingValue } from './catalog';
 import { backupHelper, backupPath } from './backups';
 
@@ -98,11 +100,23 @@ const applyBackupSchedule = async () => {
   }
 };
 
+/** Requiring 2FA must not lock the admin out, so they need it themselves first. */
+const assertCanRequireMfa = async (userId: string) => {
+  if (!mfaAvailable()) {
+    throw fieldError('twoFactorAuth', 'Two-factor sign-in needs MFA_ENCRYPTION_KEY set on the server first');
+  }
+  if (!(await isMfaEnabled(userId))) {
+    throw fieldError('twoFactorAuth', 'Turn on two-factor sign-in for your own account first, from your account menu');
+  }
+};
+
 export const updateCategory = async (req: Request, key: string, body: unknown, userId: string) => {
   const category = findCategory(key);
   if (!category) throw notFound('Settings group');
   const values = categoryBody(category).parse(body) as Record<string, SettingValue | undefined>;
   if (Array.isArray(values.allowedAdditionalItemIds)) await assertPpeItemsExist(values.allowedAdditionalItemIds);
+  const requiringMfa = key === 'security' && values.twoFactorAuth === true && !(await mfaRequired());
+  if (requiringMfa) await assertCanRequireMfa(userId);
 
   const changed = await inTransaction(async (t) => {
     const keys: string[] = [];
@@ -127,6 +141,8 @@ export const updateCategory = async (req: Request, key: string, body: unknown, u
   if (changed.length > 0) {
     await audit(req, 'SETTINGS_UPDATE', 'Settings', null, { category: key, updatedKeys: changed });
     if (key === 'database') await applyBackupSchedule();
+    // Password-only sessions end now, so nobody keeps working without the second step
+    if (requiringMfa) for (const id of await usersWithoutMfa()) await revokeUserSessions(id);
   }
   return getCategory(key);
 };

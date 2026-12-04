@@ -11,6 +11,7 @@ import {
   getUser,
   listUsers,
   resetPassword,
+  resetTwoFactor,
   sectionOptions,
   updateUser,
 } from './service';
@@ -67,6 +68,16 @@ router.post(
     const result = await resetPassword(getAuth(req), id);
     await audit(req, 'RESET', 'User', id, { action: 'admin_password_reset' });
     return ok(noStore(res), result);
+  })
+);
+
+router.post(
+  '/:id/reset-two-factor',
+  route(async (req, res) => {
+    const { id } = parse(uuidParam, req.params);
+    const user = await resetTwoFactor(getAuth(req), id);
+    await audit(req, 'MFA_RESET', 'User', id);
+    return ok(res, user);
   })
 );
 
