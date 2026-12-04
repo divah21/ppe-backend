@@ -81,6 +81,16 @@ export const touchSession = async (sessionId: string) => {
   return null;
 };
 
+/** The idle limit and how long the session has been idle, without counting as activity. */
+export const idleState = async (sessionId: string) => {
+  const [row] = await sequelize.query<{ minutes: number; idle_seconds: number }>(
+    `SELECT ${IDLE_MINUTES_SQL} AS minutes, FLOOR(EXTRACT(EPOCH FROM NOW() - last_activity_at)) AS idle_seconds
+     FROM auth_sessions WHERE id = :sessionId`,
+    { replacements: { sessionId }, type: QueryTypes.SELECT }
+  );
+  return row ? { idleTimeoutMinutes: Number(row.minutes), idleSeconds: Number(row.idle_seconds) } : null;
+};
+
 export interface SessionMeta {
   userAgent?: string;
   ip?: string;

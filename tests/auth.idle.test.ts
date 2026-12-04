@@ -58,8 +58,22 @@ describe('idle sign-out', () => {
 
     const res = await request(app).post('/api/v2/auth/activity').set('Origin', ORIGIN).set('Cookie', at);
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ idleTimeoutMinutes: 20 });
+    expect(res.body.data).toEqual({ idleTimeoutMinutes: 20, idleSeconds: 0 });
     expect(await lastActivityOf(sessionId)).toBeGreaterThan(before);
+  });
+
+  it('reads the limit and time idle without counting as activity', async () => {
+    await setTimeoutSetting('20');
+    const { at, sessionId } = await login();
+    await lastActed(sessionId, 4);
+    const before = await lastActivityOf(sessionId);
+
+    const res = await request(app).get('/api/v2/auth/activity').set('Cookie', at);
+    expect(res.status).toBe(200);
+    expect(res.body.data.idleTimeoutMinutes).toBe(20);
+    expect(res.body.data.idleSeconds).toBeGreaterThanOrEqual(240);
+    expect(res.body.data.idleSeconds).toBeLessThan(260);
+    expect(await lastActivityOf(sessionId)).toBe(before);
   });
 
   it('falls back to 15 minutes when nothing usable is stored, and keeps numbers in range', async () => {
