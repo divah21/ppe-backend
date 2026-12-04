@@ -458,7 +458,8 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
     // Keep the gender (or unisex) and colour of the stock line the old issue came from
     const prev = old.stockId ? await models.Stock.findByPk(old.stockId, { transaction: t }) : null;
     const order: OrderItem[] = [[literal(`quantity >= ${sequelize.escape(quantity)}`), 'DESC']];
-    if (prev?.gender) {
+    // A unisex line, like a blank one, fits anyone, so it does not narrow the renewal
+    if (prev?.gender && prev.gender !== 'unisex') {
       Object.assign(stockWhere, { [Op.or]: [{ gender: [prev.gender, 'unisex'] }, { gender: null }] });
       order.push([literal(`gender IS NOT DISTINCT FROM ${sequelize.escape(prev.gender)}`), 'DESC']);
     }
