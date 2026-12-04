@@ -110,7 +110,7 @@ export const toAuthContext = (user: Row, sessionId: string): AuthContext => ({
 });
 
 // Reachable while the password is still the temporary one an admin issued
-const PASSWORD_CHANGE_PATHS = ['/auth/me', '/auth/change-password', '/auth/logout'];
+const PASSWORD_CHANGE_PATHS = ['/auth/me', '/auth/change-password', '/auth/logout', '/auth/activity'];
 
 /** Requires a valid v2 access token (cookie, or Bearer for API clients). */
 export const authenticate: RequestHandler = (req, _res, next) => {

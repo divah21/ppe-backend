@@ -14,7 +14,7 @@ import { models } from '../../core/db';
 import { AppError, badRequest, notFound } from '../../core/errors';
 import { ok, parse, route } from '../../core/http';
 import { defineModule } from '../../core/module';
-import { createSession, revokeSession, revokeUserSessions, rotateSession } from '../../core/sessions';
+import { createSession, revokeSession, revokeUserSessions, rotateSession, touchSession } from '../../core/sessions';
 import { changePasswordBody, loginBody } from './schemas';
 import { toMe, verifyCredentials } from './service';
 
@@ -104,6 +104,20 @@ router.get(
   '/me',
   authenticate,
   route(async (req, res) => ok(res, toMe(getAuth(req).user)))
+);
+
+/**
+ * The person did something: keeps the session from signing out for inactivity. The client sends
+ * it on real input only (throttled), never from background polling, and reads the limit from it.
+ */
+router.post(
+  '/activity',
+  authenticate,
+  route(async (req, res) => {
+    const idleTimeoutMinutes = await touchSession(getAuth(req).sessionId);
+    if (idleTimeoutMinutes === null) throw new AppError('UNAUTHENTICATED', 'Please sign in');
+    return ok(res, { idleTimeoutMinutes });
+  })
 );
 
 router.post(
