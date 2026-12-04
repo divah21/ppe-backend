@@ -5,15 +5,18 @@ export const loginBody = z.object({
   password: z.string().min(1, 'Enter your password').max(200),
 });
 
+/** The password rule for every way of choosing a password. */
+export const newPasswordField = z
+  .string()
+  .min(8, 'Use at least 8 characters')
+  .max(200)
+  .regex(/[A-Za-z]/, 'Include at least one letter')
+  .regex(/[0-9]/, 'Include at least one number');
+
 export const changePasswordBody = z
   .object({
     currentPassword: z.string().min(1, 'Enter your current password'),
-    newPassword: z
-      .string()
-      .min(8, 'Use at least 8 characters')
-      .max(200)
-      .regex(/[A-Za-z]/, 'Include at least one letter')
-      .regex(/[0-9]/, 'Include at least one number'),
+    newPassword: newPasswordField,
   })
   .refine((v) => v.currentPassword !== v.newPassword, {
     path: ['newPassword'],
