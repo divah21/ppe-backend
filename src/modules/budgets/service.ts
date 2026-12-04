@@ -1,7 +1,7 @@
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
 import { inTransaction, models, type Row } from '../../core/db';
-import { AppError, conflict, notFound } from '../../core/errors';
+import { AppError, conflict, fieldError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { logger } from '../../core/logger';
 import { departmentScope, effectiveDepartment, seesWholeMine } from './policy';
@@ -61,10 +61,14 @@ const allocatedUnder = async (c: Row, transaction?: Transaction) =>
 /** What departments may share: the total less the buffer held back for emergencies and failures. */
 const allocatable = (c: Record<string, any>) => round2(money(c.totalBudget) - money(c.bufferAmount));
 
-const overCommitted = (allocated: number, fiscalYear: number) =>
+const overCommitted = (allocated: number, fiscalYear: number, total: number) =>
   conflict(
-    `Departments already hold ${allocated.toFixed(2)} for FY ${fiscalYear}. The total less the buffer must be at least that: raise the total, lower the buffer, or reduce their allocations first.`
+    `Departments already hold ${allocated.toFixed(2)} for FY ${fiscalYear}, so with a total of ${total.toFixed(2)} the buffer can be at most ${Math.max(0, total - allocated).toFixed(2)}. Raise the total, lower the buffer, or reduce their allocations first.`
   );
+
+const assertBufferFits = (c: Record<string, any>) => {
+  if (money(c.bufferAmount) > money(c.totalBudget)) throw fieldError('bufferAmount', 'The buffer cannot be more than the total budget');
+};
 
 const toCompany = (c: Row, allocated: number, spend: { spent: number; allocationCount: number }, departmentBudgetCount: number) => {
   const totalBudget = money(c.totalBudget);
@@ -76,7 +80,7 @@ const toCompany = (c: Row, allocated: number, spend: { spent: number; allocation
     bufferAmount: money(c.bufferAmount),
     allocatedToDepartments: allocated,
     unallocated: round2(totalBudget - allocated),
-    availableToAllocate: round2(allocatable(c) - allocated),
+    availableToAllocate: Math.max(0, round2(allocatable(c) - allocated)),
     spent: spend.spent,
     remaining: round2(totalBudget - spend.spent),
     utilisationPercent: percent(spend.spent, totalBudget),
@@ -140,8 +144,9 @@ export const createCompanyBudget = (auth: AuthContext, input: CompanyInput) =>
       { companyBudgetId: row.id },
       { where: { companyBudgetId: null, fiscalYear: input.fiscalYear }, transaction: t }
     );
+    assertBufferFits(row);
     const allocated = await allocatedUnder(row, t);
-    if (allocatable(row) < allocated) throw overCommitted(allocated, input.fiscalYear);
+    if (allocatable(row) < allocated) throw overCommitted(allocated, input.fiscalYear, money(row.totalBudget));
     await row.update({ allocatedToDepartments: allocated }, { transaction: t });
     return companyDto(row, t);
   });
@@ -157,8 +162,10 @@ export const updateCompanyBudget = (id: string, input: CompanyUpdate) =>
     const row = await lockCompany(id, t);
     const allocated = await allocatedUnder(row, t);
     const next = { totalBudget: input.totalBudget ?? row.totalBudget, bufferAmount: input.bufferAmount ?? row.bufferAmount };
-    if ((input.totalBudget !== undefined || input.bufferAmount !== undefined) && allocatable(next) < allocated) {
-      throw overCommitted(allocated, Number(row.fiscalYear));
+    assertBufferFits(next);
+    // A budget v1 over-committed into its buffer may still be moved toward balance one step at a time
+    if (allocatable(next) < allocated && allocatable(next) < allocatable(row)) {
+      throw overCommitted(allocated, Number(row.fiscalYear), money(next.totalBudget));
     }
     await row.update(
       Object.fromEntries(Object.entries({ ...input, allocatedToDepartments: allocated }).filter(([, v]) => v !== undefined)),
@@ -286,12 +293,13 @@ export const getBudget = async (auth: AuthContext, id: string) => {
   return dto!;
 };
 
-const insufficient = (available: number, company: Row) => {
+const insufficient = (remaining: number, company: Row) => {
+  const available = Math.max(0, remaining);
   const buffer = money(company.bufferAmount);
   const held = buffer > 0 ? ` after the ${buffer.toFixed(2)} buffer` : '';
   return new AppError(
     'CONFLICT',
-    `Only ${Math.max(0, available).toFixed(2)} of the FY ${company.fiscalYear} company budget is left to allocate${held}. Lower the amount or raise the company budget.`,
+    `Only ${available.toFixed(2)} of the FY ${company.fiscalYear} company budget is left to allocate${held}. Lower the amount or raise the company budget.`,
     { available }
   );
 };
