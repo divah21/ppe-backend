@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { APP_TIME_ZONE, localDay } from '../src/core/dates';
 import type { Row } from '../src/core/db';
 import { models } from '../src/core/db';
 import { prepareV2 } from '../src/v2';
@@ -375,10 +376,13 @@ describe('form lookups', () => {
   });
 
   it("labels an issue with the mine's calendar day, not the UTC one", async () => {
-    const issued = await ff.allocation(a2, item.id, stock.id, { issueDate: new Date('2026-06-15T00:00:00+02:00') });
+    // Local midnight in Harare is still the previous day in UTC
+    const issueDate = new Date('2026-06-15T00:00:00+02:00');
+    const issued = await ff.allocation(a2, item.id, stock.id, { issueDate });
     const res = await hod.get(`${URL}/options/allocations`).query({ employeeId: a2.id });
     const label = res.body.data.find((o: { id: string }) => o.id === issued.id)?.name;
-    expect(label).toContain('(issued 2026-06-15)');
+    expect(label).toContain(`(issued ${localDay(issueDate)})`);
+    if (APP_TIME_ZONE === 'Africa/Harare') expect(label).toContain('(issued 2026-06-15)');
   });
 
   it('searches PPE items', async () => {

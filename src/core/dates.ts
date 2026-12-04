@@ -1,5 +1,14 @@
-/** The mine's time zone; the database session uses the same one (database/db.js). */
-export const APP_TIME_ZONE = process.env.DB_TIMEZONE || 'Africa/Harare';
+const zoneOrDefault = (zone: string | undefined) => {
+  try {
+    if (zone) return new Intl.DateTimeFormat('en-CA', { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    // Sequelize also accepts offsets such as +02:00 that Intl does not
+  }
+  return 'Africa/Harare';
+};
+
+/** The mine's time zone; the database session uses the same variable (database/db.js). */
+export const APP_TIME_ZONE = zoneOrDefault(process.env.DB_TIMEZONE);
 
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
 
