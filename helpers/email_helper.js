@@ -1,9 +1,6 @@
 const transporter = require('./mailer_transport.js');
 const emailLogger = require('./email_logger.js');
 
-// PPE Management System Branding
-const BRAND_COLOR = '#2563EB'; // Blue theme
-const BRAND_SECONDARY = '#1E40AF';
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://ppesystem.eurekasystems.biz').replace(/\/+$/, '');
 const SYSTEM_NAME = 'PPE Management System';
 
@@ -16,93 +13,142 @@ const SYSTEM_NAME = 'PPE Management System';
 const DEFAULT_FROM = process.env.EMAIL_FROM
   || (process.env.EMAIL_USER ? `"${SYSTEM_NAME}" <${process.env.EMAIL_USER}>` : SYSTEM_NAME);
 
-/**
- * Get base path based on user role
- * @param {string} role - User role
- * @returns {string} - Base path for the role
+/*
+ * Plain transactional layout: one light column, a heading, short paragraphs, label/value
+ * tables with thin dividers and a single button with the link repeated as text. Every
+ * email also carries a text/plain part built from the same content.
+ *
+ * Values passed to these templates are HTML: callers escape user-typed text first
+ * (escapeHtml below, or the v2 senders in src/modules/requests/notify.ts).
  */
-const getBasePath = (role) => {
-  const rolePaths = {
-    admin: '/admin',
-    hod: '/hod',
-    'section-rep': '/section-rep',
-    'department-rep': '/department-rep',
-    sheq: '/sheq',
-    stores: '/stores',
+
+const FONT = 'Arial, Helvetica, sans-serif';
+const TEXT = '#1f2937';
+const MUTED = '#6b7280';
+const LINE = '#e5e7eb';
+const BUTTON = '#3730a3';
+
+const P_STYLE = `margin: 0 0 16px; color: ${TEXT}; font-size: 15px; line-height: 1.6; font-family: ${FONT};`;
+const H2_STYLE = `margin: 24px 0 8px; color: ${TEXT}; font-size: 16px; font-weight: 700; font-family: ${FONT};`;
+const CELL_STYLE = `padding: 8px 12px 8px 0; border-bottom: 1px solid ${LINE}; color: ${TEXT}; font-size: 14px; vertical-align: top; font-family: ${FONT};`;
+const LABEL_STYLE = `padding: 8px 12px 8px 0; border-bottom: 1px solid ${LINE}; color: ${MUTED}; font-size: 14px; width: 40%; vertical-align: top; font-family: ${FONT};`;
+const HEAD_STYLE = `padding: 8px 12px 8px 0; border-bottom: 1px solid ${TEXT}; color: ${MUTED}; font-size: 12px; font-weight: 700; text-align: left; text-transform: uppercase; font-family: ${FONT};`;
+
+/** A paragraph in the house style. */
+const paragraph = (html) => `<p style="${P_STYLE}">${html}</p>`;
+
+/** A small section heading. */
+const heading = (html) => `<h2 style="${H2_STYLE}">${html}</h2>`;
+
+/** Links open the v2 page for the record, whatever the recipient's role. */
+const getRecordUrl = (recordType, recordId) => {
+  const paths = {
+    request: `/v2/requests/${recordId}`,
+    employee: `/v2/employees/${recordId}`,
+    budget: '/v2/budgets',
+    stock: '/v2/stock',
+    allocation: '/v2/allocations',
   };
-  return rolePaths[role?.toLowerCase()] || '/dashboard';
+  return `${FRONTEND_URL}${paths[recordType] || '/v2'}`;
 };
 
-/**
- * Generate URL for different record types based on user role
- */
-const getRecordUrl = (recordType, recordId, role) => {
-  const basePath = getBasePath(role);
-  
-  const urlPatterns = {
-    request: `${basePath}/requests/${recordId}`,
-    employee: `/admin/employees/${recordId}`,
-    budget: `/admin/budgets`,
-    stock: `/stores/inventory`,
-    allocation: `${basePath}/allocations/${recordId}`,
-    dashboard: basePath,
-  };
-  
-  return `${FRONTEND_URL}${urlPatterns[recordType] || basePath}`;
-};
+/** A plain button followed by the link as text, for mail clients that drop buttons. */
+const createActionButton = (url, text) => `
+  <table role="presentation" cellpadding="0" cellspacing="0" style="margin: 8px 0 16px;">
+    <tr>
+      <td style="background-color: ${BUTTON}; border-radius: 4px;">
+        <a href="${url}" style="display: inline-block; padding: 10px 20px; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none; font-family: ${FONT};">${text}</a>
+      </td>
+    </tr>
+  </table>
+  <p data-html-only style="margin: 0 0 16px; color: ${MUTED}; font-size: 13px; line-height: 1.5; font-family: ${FONT};">Or open this link: <a href="${url}" style="color: ${BUTTON}; word-break: break-all;">${url}</a></p>`;
 
-/**
- * Base email template with PPE Management System branding
- */
-const getEmailTemplate = (title, content, actionButton = null, footer = null) => {
+/** Label/value rows with thin dividers. Extra colour arguments from older callers are ignored. */
+const createInfoBox = (title, items) => `
+  ${title ? heading(title) : ''}
+  <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; margin: 0 0 16px; border-collapse: collapse;">
+    ${items.map((item) => `<tr><td style="${LABEL_STYLE}">${item.label}</td><td style="${CELL_STYLE}">${item.value}</td></tr>`).join('')}
+  </table>`;
+
+/** A simple data table: header row in small grey capitals, thin dividers, no fills. */
+const createTable = (headers, rows, emptyText = 'None') => {
+  if (!rows.length) return paragraph(emptyText);
   return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    </head>
-    <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f5;">
-      <div style="max-width: 600px; margin: 0 auto; background-color: #f4f4f5; padding: 20px;">
-        <!-- Header -->
-        <div style="background: linear-gradient(135deg, ${BRAND_COLOR} 0%, ${BRAND_SECONDARY} 100%); color: white; padding: 30px; text-align: center; border-radius: 12px 12px 0 0;">
-          <h1 style="margin: 0; font-size: 28px; font-weight: 700;">🛡️ ${SYSTEM_NAME}</h1>
-          <p style="margin: 8px 0 0 0; opacity: 0.9; font-size: 14px;">Personal Protective Equipment Management</p>
-        </div>
-        
-        <!-- Content -->
-        <div style="background-color: white; padding: 30px; border-left: 1px solid #e5e7eb; border-right: 1px solid #e5e7eb;">
-          <h2 style="color: ${BRAND_COLOR}; margin-top: 0; font-size: 22px; border-bottom: 2px solid #e5e7eb; padding-bottom: 15px;">${title}</h2>
-          ${content}
-          
-          ${actionButton ? `
-            <div style="text-align: center; margin: 30px 0;">
-              ${actionButton}
-            </div>
-          ` : ''}
-        </div>
-        
-        <!-- Footer -->
-        <div style="background-color: #1f2937; padding: 25px; text-align: center; color: #9ca3af; border-radius: 0 0 12px 12px;">
-          ${footer || `
-            <p style="margin: 0; font-size: 13px;">
-              This is an automated message from ${SYSTEM_NAME}.<br>
-              Please do not reply directly to this email.
-            </p>
-          `}
-          <p style="margin: 15px 0 0 0; font-size: 12px; color: #6b7280;">
-            © ${new Date().getFullYear()} ${SYSTEM_NAME}. All rights reserved.
-          </p>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
+  <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; margin: 0 0 16px; border-collapse: collapse;">
+    <tr>${headers.map((h) => `<th style="${HEAD_STYLE}">${h}</th>`).join('')}</tr>
+    ${rows.map((cells) => `<tr>${cells.map((c) => `<td style="${CELL_STYLE}">${c}</td>`).join('')}</tr>`).join('')}
+  </table>`;
 };
 
+const itemsTable = (items, sizeFallback = 'N/A') =>
+  createTable(
+    ['PPE item', 'Quantity', 'Size'],
+    (items || []).map((item) => [item.ppeName || item.name, item.quantity, item.size || sizeFallback])
+  );
+
+const DEFAULT_FOOTER = `This is an automated message from the ${SYSTEM_NAME}. Please do not reply to this email.`;
+
+/** The page around the content. `actionButton` is HTML from createActionButton. */
+const getEmailTemplate = (title, content, actionButton = null, footer = null) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${title}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f5f6f8;">
+  <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; background-color: #f5f6f8;">
+    <tr>
+      <td style="padding: 24px 16px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid ${LINE};">
+          <tr>
+            <td style="padding: 24px 28px 0; color: ${MUTED}; font-size: 13px; font-family: ${FONT};">${SYSTEM_NAME}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 28px 0;">
+              <h1 style="margin: 0 0 16px; color: ${TEXT}; font-size: 22px; font-weight: 700; line-height: 1.3; font-family: ${FONT};">${title}</h1>
+              ${content}
+              ${actionButton || ''}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 16px 28px 24px; border-top: 1px solid ${LINE}; color: ${MUTED}; font-size: 12px; line-height: 1.5; font-family: ${FONT};">${footer || DEFAULT_FOOTER}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
+
 /**
- * Create action button HTML
+ * The text/plain part: the same content with tags removed. Links keep their address,
+ * table cells on one row are separated by " | ", block elements become line breaks. The
+ * button's repeated link is HTML-only, since the text part already shows the address.
  */
+const htmlToText = (html) =>
+  String(html)
+    .replace(/<(head|style|title)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<p data-html-only[^>]*>[\s\S]*?<\/p>/gi, '')
+    .replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) => {
+      const text = label.replace(/<[^>]+>/g, '').trim();
+      return text === href || !text ? href : `${text} (${href})`;
+    })
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/t[dh]>\s*<t[dh][^>]*>/gi, ' | ')
+    .replace(/<\/tr>\s*/gi, '\n')
+    .replace(/<li[^>]*>/gi, '- ')
+    .replace(/<\/(p|h1|h2|h3|li|ul|table|div)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m])
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
 /**
  * Encodes user-typed text for the HTML templates below. The templates take values as raw
  * HTML (v2 pre-escapes in requests/notify.ts), so v1 callers escape free text themselves.
@@ -123,23 +169,6 @@ const toEmailRecipient = (person) =>
     email: person.email
   };
 
-const createActionButton = (url, text, color = BRAND_COLOR) => {
-  return `<a href="${url}" style="background-color: ${color}; color: white; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; display: inline-block; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">${text}</a>`;
-};
-
-/**
- * Create info box HTML
- */
-const createInfoBox = (title, items, bgColor = '#EFF6FF', borderColor = '#3B82F6', titleColor = '#1E40AF') => {
-  const itemsHtml = items.map(item => `<p style="margin: 8px 0;"><strong>${item.label}:</strong> ${item.value}</p>`).join('');
-  return `
-    <div style="background-color: ${bgColor}; border: 1px solid ${borderColor}; border-left: 4px solid ${borderColor}; padding: 20px; border-radius: 8px; margin: 20px 0;">
-      <h3 style="margin-top: 0; color: ${titleColor}; font-size: 16px;">${title}</h3>
-      ${itemsHtml}
-    </div>
-  `;
-};
-
 /**
  * Format date for display
  */
@@ -155,19 +184,22 @@ const formatDate = (date) => {
 };
 
 /**
- * Send email with error handling and logging
+ * Send email with error handling and logging. A missing text part is derived from the HTML.
  */
 const sendEmail = async (mailOptions, emailType) => {
+  const options = mailOptions.text || !mailOptions.html ? mailOptions : { ...mailOptions, text: htmlToText(mailOptions.html) };
   try {
-    const result = await transporter.sendMail(mailOptions);
-    emailLogger.logEmailSent(mailOptions.to, mailOptions.subject, emailType);
+    const result = await transporter.sendMail(options);
+    emailLogger.logEmailSent(options.to, options.subject, emailType);
     return { success: true, messageId: result.messageId };
   } catch (error) {
-    emailLogger.logEmailError(mailOptions.to, mailOptions.subject, emailType, error);
+    emailLogger.logEmailError(options.to, options.subject, emailType, error);
     console.error(`Failed to send ${emailType} email:`, error.message);
     return { success: false, error: error.message };
   }
 };
+
+const recipientList = (recipients) => (Array.isArray(recipients) ? recipients.join(', ') : recipients);
 
 // ==================== EMPLOYEE ONBOARDING EMAILS ====================
 
@@ -175,308 +207,173 @@ const sendEmail = async (mailOptions, emailType) => {
  * Send email when employee is added to the system (no credentials)
  */
 const sendEmployeeOnboardedEmail = async (employee) => {
-  const dashboardUrl = `${FRONTEND_URL}/login`;
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${employee.firstName} ${employee.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">Welcome to the ${SYSTEM_NAME}! You have been successfully onboarded into our Personal Protective Equipment management system.</p>
-    
-    ${createInfoBox('Your Information', [
-      { label: 'Works Number', value: employee.worksNumber },
+    ${paragraph(`Hello ${employee.firstName} ${employee.lastName},`)}
+    ${paragraph(`You have been added to the ${SYSTEM_NAME}, which records the personal protective equipment (PPE) issued to you.`)}
+    ${createInfoBox('Your details', [
+      { label: 'Works number', value: employee.worksNumber },
       { label: 'Department', value: employee.department || 'To be assigned' },
       { label: 'Section', value: employee.section || 'To be assigned' },
-      { label: 'Job Title', value: employee.jobTitle || 'To be assigned' },
-    ], '#ECFDF5', '#10B981', '#065F46')}
-    
-    <p style="color: #374151; line-height: 1.6;">As part of your employment, you will be allocated Personal Protective Equipment (PPE) based on your job role and safety requirements.</p>
-    <p style="color: #374151; line-height: 1.6;">If you require system access, please contact your Section Representative or Administrator.</p>
+      { label: 'Job title', value: employee.jobTitle || 'To be assigned' },
+    ])}
+    ${paragraph('Your PPE is issued according to your job title. If you need access to the system, contact your section representative or administrator.')}
   `;
 
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: employee.email,
-    subject: `Welcome to ${SYSTEM_NAME} - Employee Onboarding`,
-    html: getEmailTemplate(`Welcome to ${SYSTEM_NAME}`, content),
-  };
-
-  return await sendEmail(mailOptions, 'EMPLOYEE_ONBOARDED');
+    subject: `Welcome to the ${SYSTEM_NAME}`,
+    html: getEmailTemplate(`Welcome to the ${SYSTEM_NAME}`, content),
+  }, 'EMPLOYEE_ONBOARDED');
 };
 
 /**
  * Send email when employee is promoted to system user with credentials
  */
 const sendUserCredentialsEmail = async (user, temporaryPassword, roles) => {
-  const loginUrl = `${FRONTEND_URL}/login`;
   const rolesList = Array.isArray(roles) ? roles.join(', ') : roles;
 
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${user.firstName} ${user.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">You have been granted system access to the ${SYSTEM_NAME}. Below are your login credentials:</p>
-    
-    ${createInfoBox('Your Login Credentials', [
-      { label: 'Username', value: `<code style="background: #E0F2FE; padding: 4px 8px; border-radius: 4px; font-family: monospace;">${user.username}</code>` },
-      { label: 'Temporary Password', value: `<code style="background: #FEF3C7; padding: 4px 8px; border-radius: 4px; font-family: monospace;">${temporaryPassword}</code>` },
-      { label: 'Assigned Role(s)', value: `<span style="color: ${BRAND_COLOR}; font-weight: 600;">${rolesList}</span>` },
-    ], '#FEF3C7', '#F59E0B', '#92400E')}
-    
-    <div style="background-color: #FEE2E2; border: 1px solid #EF4444; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #991B1B; font-weight: 600;">⚠️ Important Security Notice</p>
-      <p style="margin: 10px 0 0 0; color: #991B1B;">For security reasons, you will be required to change your password upon first login. Please choose a strong password.</p>
-    </div>
-    
-    <p style="color: #374151; line-height: 1.6;">Click the button below to access the system:</p>
+    ${paragraph(`Hello ${user.firstName} ${user.lastName},`)}
+    ${paragraph(`You now have access to the ${SYSTEM_NAME}.`)}
+    ${createInfoBox(null, [
+      { label: 'Username', value: user.username },
+      { label: 'Temporary password', value: temporaryPassword },
+      { label: 'Role', value: rolesList },
+    ])}
+    ${paragraph('You will be asked to choose a new password when you first sign in.')}
   `;
 
-  const actionButton = createActionButton(loginUrl, 'Login to PPE System', '#10B981');
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: user.email,
-    subject: `${SYSTEM_NAME} - Your Login Credentials`,
-    html: getEmailTemplate('System Access Granted', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'USER_CREDENTIALS');
+    subject: `Your ${SYSTEM_NAME} account`,
+    html: getEmailTemplate('Your account is ready', content, createActionButton(`${FRONTEND_URL}/v2/login`, 'Sign in')),
+  }, 'USER_CREDENTIALS');
 };
 
 /**
  * Send password reset request notification to Admin
  */
 const sendPasswordResetRequestToAdmin = async (user, adminEmails) => {
-  const adminUrl = `${FRONTEND_URL}/admin/users`;
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">A password reset request has been received for a user account.</p>
-    
-    ${createInfoBox('Password Reset Request', [
+    ${paragraph('Someone asked to reset the password for this account.')}
+    ${createInfoBox(null, [
       { label: 'User', value: `${user.firstName} ${user.lastName}` },
       { label: 'Email', value: user.email },
-      { label: 'Works Number', value: user.worksNumber || 'N/A' },
-      { label: 'Requested At', value: formatDate(new Date()) },
-    ], '#FEF3C7', '#F59E0B', '#92400E')}
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please review this request and reset the user's password if appropriate.</p>
+      { label: 'Works number', value: user.worksNumber || 'N/A' },
+      { label: 'Requested', value: formatDate(new Date()) },
+    ])}
+    ${paragraph('If the request is genuine, reset the password from Users &amp; roles.')}
   `;
 
-  const actionButton = createActionButton(adminUrl, 'Manage Users', '#F59E0B');
-
-  const recipients = Array.isArray(adminEmails) ? adminEmails.join(', ') : adminEmails;
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
-    to: recipients,
-    subject: `Password Reset Request - ${user.firstName} ${user.lastName}`,
-    html: getEmailTemplate('Password Reset Request', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'PASSWORD_RESET_REQUEST');
+    to: recipientList(adminEmails),
+    subject: `Password reset request - ${user.firstName} ${user.lastName}`,
+    html: getEmailTemplate('Password reset request', content, createActionButton(`${FRONTEND_URL}/v2/admin/users`, 'Open Users &amp; roles')),
+  }, 'PASSWORD_RESET_REQUEST');
 };
 
 /**
  * Send new password to user (after Admin reset)
  */
 const sendPasswordResetEmail = async (user, newPassword) => {
-  const loginUrl = `${FRONTEND_URL}/login`;
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${user.firstName} ${user.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">Your password has been reset by an administrator. Below is your new temporary password:</p>
-    
-    ${createInfoBox('New Login Credentials', [
-      { label: 'Username', value: `<code style="background: #E0F2FE; padding: 4px 8px; border-radius: 4px; font-family: monospace;">${user.username}</code>` },
-      { label: 'New Password', value: `<code style="background: #FEF3C7; padding: 4px 8px; border-radius: 4px; font-family: monospace;">${newPassword}</code>` },
-    ], '#ECFDF5', '#10B981', '#065F46')}
-    
-    <div style="background-color: #FEE2E2; border: 1px solid #EF4444; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #991B1B; font-weight: 600;">⚠️ Security Reminder</p>
-      <p style="margin: 10px 0 0 0; color: #991B1B;">You will be required to change this password when you next log in.</p>
-    </div>
+    ${paragraph(`Hello ${user.firstName} ${user.lastName},`)}
+    ${paragraph('An administrator has reset your password.')}
+    ${createInfoBox(null, [
+      { label: 'Username', value: user.username },
+      { label: 'Temporary password', value: newPassword },
+    ])}
+    ${paragraph('You will be asked to choose a new password when you next sign in.')}
   `;
 
-  const actionButton = createActionButton(loginUrl, 'Login Now', '#10B981');
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: user.email,
-    subject: `${SYSTEM_NAME} - Password Reset Complete`,
-    html: getEmailTemplate('Password Reset Complete', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'PASSWORD_RESET_COMPLETE');
+    subject: `Your ${SYSTEM_NAME} password was reset`,
+    html: getEmailTemplate('Your password was reset', content, createActionButton(`${FRONTEND_URL}/v2/login`, 'Sign in')),
+  }, 'PASSWORD_RESET_COMPLETE');
 };
 
 // ==================== PPE REQUEST WORKFLOW EMAILS ====================
+
+const requestRef = (request) => `#${request.requestNumber || request.id}`;
 
 /**
  * Send notification to HOD when PPE request is submitted
  */
 const sendRequestSubmittedToHOD = async (request, employee, hod) => {
-  const requestUrl = getRecordUrl('request', request.id, 'hod');
-
-  const itemsList = request.items?.map(item => 
-    `<tr>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.ppeName || item.name}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; text-align: center;">${item.quantity}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.size || 'N/A'}</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="3" style="padding: 10px;">No items specified</td></tr>';
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${hod.firstName} ${hod.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">A new PPE request has been submitted and requires your approval.</p>
-    
-    ${createInfoBox('Request Details', [
-      { label: 'Reference', value: `#${request.requestNumber || request.id}` },
+    ${paragraph(`Hello ${hod.firstName} ${hod.lastName},`)}
+    ${paragraph('A PPE request is waiting for your approval.')}
+    ${createInfoBox(null, [
+      { label: 'Reference', value: requestRef(request) },
       { label: 'Employee', value: `${employee.firstName} ${employee.lastName}` },
-      { label: 'Works Number', value: employee.worksNumber },
+      { label: 'Works number', value: employee.worksNumber },
       { label: 'Department', value: employee.department || 'N/A' },
       { label: 'Section', value: employee.section || 'N/A' },
       { label: 'Submitted', value: formatDate(request.createdAt) },
+      ...(request.reason ? [{ label: 'Reason', value: request.reason }] : []),
     ])}
-    
-    <h3 style="color: ${BRAND_COLOR}; margin-top: 25px;">Requested Items</h3>
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
-      <thead>
-        <tr style="background-color: ${BRAND_COLOR}; color: white;">
-          <th style="padding: 12px; text-align: left;">PPE Item</th>
-          <th style="padding: 12px; text-align: center;">Quantity</th>
-          <th style="padding: 12px; text-align: left;">Size</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsList}
-      </tbody>
-    </table>
-    
-    ${request.reason ? `<p style="color: #374151;"><strong>Reason:</strong> ${request.reason}</p>` : ''}
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please review and approve or reject this request.</p>
+    ${heading('Items')}
+    ${itemsTable(request.items)}
   `;
 
-  const actionButton = createActionButton(requestUrl, 'Review Request');
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: hod.email,
-    subject: `PPE Request Pending Approval - ${employee.firstName} ${employee.lastName}`,
-    html: getEmailTemplate('PPE Request Awaiting Approval', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'REQUEST_SUBMITTED_TO_HOD');
+    subject: `PPE request for approval - ${employee.firstName} ${employee.lastName}`,
+    html: getEmailTemplate('PPE request for approval', content, createActionButton(getRecordUrl('request', request.id), 'Review request')),
+  }, 'REQUEST_SUBMITTED_TO_HOD');
 };
 
 /**
  * Send notification to Stores when HOD approves request
  */
 const sendRequestApprovedToStores = async (request, employee, approvedBy, storesEmails) => {
-  const requestUrl = getRecordUrl('request', request.id, 'stores');
-
-  const itemsList = request.items?.map(item => 
-    `<tr>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.ppeName || item.name}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; text-align: center;">${item.quantity}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.size || 'N/A'}</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="3" style="padding: 10px;">No items specified</td></tr>';
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">A PPE request has been approved by the HOD and is ready for processing.</p>
-    
-    ${createInfoBox('Approved Request', [
-      { label: 'Reference', value: `#${request.requestNumber || request.id}` },
+    ${paragraph('A PPE request has been approved by the head of department and is ready for stores.')}
+    ${createInfoBox(null, [
+      { label: 'Reference', value: requestRef(request) },
       { label: 'Employee', value: `${employee.firstName} ${employee.lastName}` },
-      { label: 'Works Number', value: employee.worksNumber },
+      { label: 'Works number', value: employee.worksNumber },
       { label: 'Department', value: employee.department || 'N/A' },
       { label: 'Section', value: employee.section || 'N/A' },
-      { label: 'Approved By', value: `${approvedBy.firstName} ${approvedBy.lastName}` },
-      { label: 'Approved At', value: formatDate(new Date()) },
-    ], '#ECFDF5', '#10B981', '#065F46')}
-    
-    <h3 style="color: ${BRAND_COLOR}; margin-top: 25px;">Items to Issue</h3>
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
-      <thead>
-        <tr style="background-color: #10B981; color: white;">
-          <th style="padding: 12px; text-align: left;">PPE Item</th>
-          <th style="padding: 12px; text-align: center;">Quantity</th>
-          <th style="padding: 12px; text-align: left;">Size</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsList}
-      </tbody>
-    </table>
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please process this request and issue the PPE items.</p>
+      { label: 'Approved by', value: `${approvedBy.firstName} ${approvedBy.lastName}` },
+      { label: 'Approved', value: formatDate(new Date()) },
+    ])}
+    ${heading('Items to issue')}
+    ${itemsTable(request.items)}
   `;
 
-  const actionButton = createActionButton(requestUrl, 'Process Request', '#10B981');
-
-  const recipients = Array.isArray(storesEmails) ? storesEmails.join(', ') : storesEmails;
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
-    to: recipients,
-    subject: `PPE Request Approved - Ready for Processing #${request.requestNumber || request.id}`,
-    html: getEmailTemplate('Request Approved - Action Required', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'REQUEST_APPROVED_TO_STORES');
+    to: recipientList(storesEmails),
+    subject: `PPE request ready for stores ${requestRef(request)}`,
+    html: getEmailTemplate('PPE request ready for stores', content, createActionButton(getRecordUrl('request', request.id), 'Open request')),
+  }, 'REQUEST_APPROVED_TO_STORES');
 };
 
 /**
  * Send notification to employee when PPE is ready for collection
  */
 const sendPPEReadyForCollection = async (request, employee, allocations) => {
-  const itemsList = allocations?.map(item => 
-    `<tr>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.ppeName || item.name}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; text-align: center;">${item.quantity}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.size || 'Standard'}</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="3" style="padding: 10px;">See stores for details</td></tr>';
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${employee.firstName} ${employee.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">Great news! Your PPE request has been processed and your items are ready for collection from Stores.</p>
-    
-    ${createInfoBox('Collection Details', [
-      { label: 'Reference', value: `#${request.requestNumber || request.id}` },
-      { label: 'Collection Point', value: 'Main Stores' },
-      { label: 'Status', value: '<span style="color: #10B981; font-weight: 600;">Ready for Collection</span>' },
-    ], '#ECFDF5', '#10B981', '#065F46')}
-    
-    <h3 style="color: ${BRAND_COLOR}; margin-top: 25px;">Items Allocated</h3>
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
-      <thead>
-        <tr style="background-color: #10B981; color: white;">
-          <th style="padding: 12px; text-align: left;">PPE Item</th>
-          <th style="padding: 12px; text-align: center;">Quantity</th>
-          <th style="padding: 12px; text-align: left;">Size</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsList}
-      </tbody>
-    </table>
-    
-    <div style="background-color: #EFF6FF; border: 1px solid #3B82F6; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #1E40AF; font-weight: 600;">📋 Collection Instructions</p>
-      <ul style="margin: 10px 0 0 0; color: #1E40AF; padding-left: 20px;">
-        <li>Please bring your employee ID card</li>
-        <li>Sign the PPE acknowledgement form upon collection</li>
-        <li>Inspect items before leaving</li>
-      </ul>
-    </div>
+    ${paragraph(`Hello ${employee.firstName} ${employee.lastName},`)}
+    ${paragraph(`Your PPE request ${requestRef(request)} has been processed. Please collect your items from Stores.`)}
+    ${heading('Items')}
+    ${(allocations || []).length ? itemsTable(allocations, 'Standard') : paragraph('See Stores for details.')}
+    ${paragraph('Bring your employee ID, check the items before you leave, and sign for them at collection.')}
   `;
 
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: employee.email,
-    subject: `Your PPE is Ready for Collection - #${request.requestNumber || request.id}`,
-    html: getEmailTemplate('PPE Ready for Collection', content),
-  };
-
-  return await sendEmail(mailOptions, 'PPE_READY_FOR_COLLECTION');
+    subject: `Your PPE is ready for collection ${requestRef(request)}`,
+    html: getEmailTemplate('Your PPE is ready for collection', content),
+  }, 'PPE_READY_FOR_COLLECTION');
 };
 
 /**
@@ -484,34 +381,63 @@ const sendPPEReadyForCollection = async (request, employee, allocations) => {
  */
 const sendRequestRejectedEmail = async (request, employee, rejectedBy, reason) => {
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${employee.firstName} ${employee.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">We regret to inform you that your PPE request has been rejected.</p>
-    
-    ${createInfoBox('Request Details', [
-      { label: 'Reference', value: `#${request.requestNumber || request.id}` },
-      { label: 'Status', value: '<span style="color: #EF4444; font-weight: 600;">Rejected</span>' },
-      { label: 'Rejected By', value: `${rejectedBy.firstName} ${rejectedBy.lastName}` },
+    ${paragraph(`Hello ${employee.firstName} ${employee.lastName},`)}
+    ${paragraph(`Your PPE request ${requestRef(request)} was not approved.`)}
+    ${createInfoBox(null, [
+      { label: 'Rejected by', value: `${rejectedBy.firstName} ${rejectedBy.lastName}` },
       { label: 'Date', value: formatDate(new Date()) },
-    ], '#FEE2E2', '#EF4444', '#991B1B')}
-    
-    ${reason ? `
-      <div style="background-color: #FEF3C7; border: 1px solid #F59E0B; padding: 15px; border-radius: 8px; margin: 20px 0;">
-        <p style="margin: 0; color: #92400E; font-weight: 600;">Reason for Rejection:</p>
-        <p style="margin: 10px 0 0 0; color: #92400E;">${reason}</p>
-      </div>
-    ` : ''}
-    
-    <p style="color: #374151; line-height: 1.6;">If you believe this was an error or have questions, please contact your Section Representative or HOD.</p>
+      ...(reason ? [{ label: 'Reason', value: reason }] : []),
+    ])}
+    ${paragraph('If you have questions, contact your section representative or head of department.')}
   `;
 
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: employee.email,
-    subject: `PPE Request Rejected - #${request.requestNumber || request.id}`,
-    html: getEmailTemplate('PPE Request Rejected', content),
-  };
+    subject: `PPE request not approved ${requestRef(request)}`,
+    html: getEmailTemplate('PPE request not approved', content),
+  }, 'REQUEST_REJECTED');
+};
 
-  return await sendEmail(mailOptions, 'REQUEST_REJECTED');
+const allocatedAndPending = (allocated, pending) => `
+    ${heading('Issued')}
+    ${itemsTable(allocated, 'Standard')}
+    ${heading('Still to come')}
+    ${itemsTable(pending)}`;
+
+/**
+ * Stores issued part of a request: tell the employee what to collect and what is still owed.
+ * Lines are { ppeName, quantity, size } with HTML-safe values.
+ */
+const sendPartiallyFulfilledEmail = async (to, request, employee, allocated, pending) => {
+  const content = `
+    ${paragraph(`Hello ${employee.firstName} ${employee.lastName},`)}
+    ${paragraph(`Part of your PPE request ${requestRef(request)} is ready for collection from Stores. The rest will follow when stock arrives, and we will email you then.`)}
+    ${allocatedAndPending(allocated, pending)}
+  `;
+
+  return sendEmail({
+    from: DEFAULT_FROM,
+    to,
+    subject: `Part of your PPE is ready ${requestRef(request)}`,
+    html: getEmailTemplate('Part of your PPE is ready', content, createActionButton(getRecordUrl('request', request.id), 'View request')),
+  }, 'PPE_PARTIALLY_FULFILLED');
+};
+
+/** Stores issued a request: tell the section representatives so they can send the employee to collect. */
+const sendRequestProcessedEmail = async (to, request, employee, allocated, pending) => {
+  const content = `
+    ${paragraph(`Stores have processed PPE request ${requestRef(request)} for ${employee.firstName} ${employee.lastName} (${employee.worksNumber}).`)}
+    ${allocatedAndPending(allocated, pending)}
+    ${paragraph('Please ask the employee to collect the issued items from Stores.')}
+  `;
+
+  return sendEmail({
+    from: DEFAULT_FROM,
+    to: recipientList(to),
+    subject: `PPE request processed ${requestRef(request)}`,
+    html: getEmailTemplate('PPE request processed', content, createActionButton(getRecordUrl('request', request.id), 'View request')),
+  }, 'REQUEST_PROCESSED');
 };
 
 // ==================== STOCK & SYSTEM ALERTS ====================
@@ -520,183 +446,94 @@ const sendRequestRejectedEmail = async (request, employee, rejectedBy, reason) =
  * Send low stock alert to Admin and Stores
  */
 const sendLowStockAlert = async (items, recipients) => {
-  const stockUrl = `${FRONTEND_URL}/stores/inventory`;
-
-  const itemsList = items.map(item => 
-    `<tr>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.name}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${item.itemCode}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; text-align: center; color: #EF4444; font-weight: 600;">${item.currentStock}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; text-align: center;">${item.minStockLevel}</td>
-    </tr>`
-  ).join('');
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">The following PPE items have fallen below their minimum stock levels and require immediate attention:</p>
-    
-    <div style="background-color: #FEE2E2; border: 1px solid #EF4444; border-left: 4px solid #EF4444; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #991B1B; font-weight: 600;">⚠️ Low Stock Alert</p>
-      <p style="margin: 5px 0 0 0; color: #991B1B;">${items.length} item(s) require restocking</p>
-    </div>
-    
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
-      <thead>
-        <tr style="background-color: #EF4444; color: white;">
-          <th style="padding: 12px; text-align: left;">Item Name</th>
-          <th style="padding: 12px; text-align: left;">Item Code</th>
-          <th style="padding: 12px; text-align: center;">Current Stock</th>
-          <th style="padding: 12px; text-align: center;">Min Level</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsList}
-      </tbody>
-    </table>
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please initiate procurement for these items to avoid stockouts.</p>
+    ${paragraph(`${items.length} PPE item(s) are at or below their minimum stock level.`)}
+    ${createTable(
+      ['Item', 'Code', 'In stock', 'Minimum'],
+      items.map((item) => [item.name, item.itemCode, item.currentStock, item.minStockLevel])
+    )}
+    ${paragraph('Please reorder these items before they run out.')}
   `;
 
-  const actionButton = createActionButton(stockUrl, 'View Inventory', '#EF4444');
-
-  const recipientList = Array.isArray(recipients) ? recipients.join(', ') : recipients;
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
-    to: recipientList,
-    subject: `🚨 Low Stock Alert - ${items.length} Item(s) Below Minimum Level`,
-    html: getEmailTemplate('Low Stock Alert', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'LOW_STOCK_ALERT');
+    to: recipientList(recipients),
+    subject: `Low stock: ${items.length} item(s) below minimum`,
+    html: getEmailTemplate('Low stock', content, createActionButton(getRecordUrl('stock'), 'View stock')),
+  }, 'LOW_STOCK_ALERT');
 };
 
 /**
  * Send pending requests reminder
  */
 const sendPendingRequestsReminder = async (requests, recipient) => {
-  const requestsUrl = getRecordUrl('dashboard', null, recipient.role);
-
-  const requestsList = requests.slice(0, 10).map(req => 
-    `<tr>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">#${req.requestNumber || req.id}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${req.employeeName || 'N/A'}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB;">${formatDate(req.createdAt)}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #E5E7EB; color: #F59E0B; font-weight: 600;">${req.status}</td>
-    </tr>`
-  ).join('');
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${recipient.firstName} ${recipient.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">You have <strong>${requests.length}</strong> pending PPE request(s) awaiting your action.</p>
-    
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
-      <thead>
-        <tr style="background-color: #F59E0B; color: white;">
-          <th style="padding: 12px; text-align: left;">Reference</th>
-          <th style="padding: 12px; text-align: left;">Employee</th>
-          <th style="padding: 12px; text-align: left;">Submitted</th>
-          <th style="padding: 12px; text-align: left;">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${requestsList}
-      </tbody>
-    </table>
-    
-    ${requests.length > 10 ? `<p style="color: #6B7280; font-size: 14px;">... and ${requests.length - 10} more requests</p>` : ''}
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please review and process these requests at your earliest convenience.</p>
+    ${paragraph(`Hello ${recipient.firstName} ${recipient.lastName},`)}
+    ${paragraph(`${requests.length} PPE request(s) are waiting for your action.`)}
+    ${createTable(
+      ['Reference', 'Employee', 'Submitted', 'Status'],
+      requests.slice(0, 10).map((req) => [requestRef(req), req.employeeName || 'N/A', formatDate(req.createdAt), req.status])
+    )}
+    ${requests.length > 10 ? paragraph(`And ${requests.length - 10} more.`) : ''}
   `;
 
-  const actionButton = createActionButton(requestsUrl, 'View Pending Requests', '#F59E0B');
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: recipient.email,
-    subject: `${requests.length} Pending PPE Request(s) Require Your Attention`,
-    html: getEmailTemplate('Pending Requests Reminder', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'PENDING_REQUESTS_REMINDER');
+    subject: `${requests.length} PPE request(s) waiting for you`,
+    html: getEmailTemplate('Requests waiting for you', content, createActionButton(`${FRONTEND_URL}/v2/requests`, 'View requests')),
+  }, 'PENDING_REQUESTS_REMINDER');
 };
 
 // ==================== BUDGET NOTIFICATIONS ====================
+
+const money = (value) => `$${parseFloat(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
  * Send budget allocation notification to HOD
  */
 const sendBudgetAllocatedEmail = async (budget, department, hod) => {
-  const budgetUrl = `${FRONTEND_URL}/hod/budgets`;
-
+  const fiscalYear = budget.fiscalYear || new Date().getFullYear();
   const content = `
-    <p style="color: #374151; line-height: 1.6;">Hello <strong>${hod.firstName} ${hod.lastName}</strong>,</p>
-    <p style="color: #374151; line-height: 1.6;">A PPE budget has been allocated for your department. Please review the details below:</p>
-    
-    ${createInfoBox('Budget Allocation Details', [
+    ${paragraph(`Hello ${hod.firstName} ${hod.lastName},`)}
+    ${paragraph('A PPE budget has been allocated to your department.')}
+    ${createInfoBox(null, [
       { label: 'Department', value: department.name },
-      { label: 'Fiscal Year', value: budget.fiscalYear || new Date().getFullYear() },
-      { label: 'Allocated Amount', value: `<span style="color: #10B981; font-weight: 700; font-size: 18px;">$${parseFloat(budget.allocatedAmount || budget.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>` },
-      { label: 'Effective Date', value: formatDate(budget.startDate || budget.createdAt) },
-    ], '#ECFDF5', '#10B981', '#065F46')}
-    
-    <div style="background-color: #EFF6FF; border: 1px solid #3B82F6; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #1E40AF; font-weight: 600;">📊 Budget Guidelines</p>
-      <ul style="margin: 10px 0 0 0; color: #1E40AF; padding-left: 20px;">
-        <li>Monitor PPE requests against this budget allocation</li>
-        <li>Ensure critical safety items are prioritized</li>
-        <li>Report any budget concerns to Admin promptly</li>
-      </ul>
-    </div>
+      { label: 'Fiscal year', value: fiscalYear },
+      { label: 'Amount', value: money(budget.allocatedAmount || budget.amount) },
+      { label: 'Effective', value: formatDate(budget.startDate || budget.createdAt) },
+    ])}
   `;
 
-  const actionButton = createActionButton(budgetUrl, 'View Budget Details');
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
     to: hod.email,
-    subject: `PPE Budget Allocated - ${department.name} - FY${budget.fiscalYear || new Date().getFullYear()}`,
-    html: getEmailTemplate('Budget Allocation Notification', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'BUDGET_ALLOCATED');
+    subject: `PPE budget allocated - ${department.name} - FY${fiscalYear}`,
+    html: getEmailTemplate('PPE budget allocated', content, createActionButton(getRecordUrl('budget'), 'View budget')),
+  }, 'BUDGET_ALLOCATED');
 };
 
 /**
  * Send budget threshold warning
  */
 const sendBudgetThresholdWarning = async (budget, department, recipients, percentUsed) => {
-  const budgetUrl = `${FRONTEND_URL}/admin/budgets`;
-
-  const warningColor = percentUsed >= 90 ? '#EF4444' : '#F59E0B';
-  const warningBg = percentUsed >= 90 ? '#FEE2E2' : '#FEF3C7';
-
+  const fiscalYear = budget.fiscalYear || new Date().getFullYear();
   const content = `
-    <p style="color: #374151; line-height: 1.6;">The PPE budget for <strong>${department.name}</strong> has reached a critical threshold.</p>
-    
-    <div style="background-color: ${warningBg}; border: 1px solid ${warningColor}; border-left: 4px solid ${warningColor}; padding: 20px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: ${warningColor}; font-weight: 700; font-size: 24px;">${percentUsed.toFixed(1)}% Used</p>
-      <p style="margin: 10px 0 0 0; color: #374151;">
-        <strong>Allocated:</strong> $${parseFloat(budget.allocatedAmount).toLocaleString()}<br>
-        <strong>Spent:</strong> $${parseFloat(budget.spentAmount || 0).toLocaleString()}<br>
-        <strong>Remaining:</strong> $${parseFloat(budget.allocatedAmount - (budget.spentAmount || 0)).toLocaleString()}
-      </p>
-    </div>
-    
-    <p style="color: #374151; line-height: 1.6;"><strong>Action Required:</strong> Please review spending and consider budget adjustments if necessary.</p>
+    ${paragraph(`The PPE budget for ${department.name} is ${percentUsed.toFixed(1)}% used.`)}
+    ${createInfoBox(null, [
+      { label: 'Allocated', value: money(budget.allocatedAmount) },
+      { label: 'Spent', value: money(budget.spentAmount) },
+      { label: 'Remaining', value: money(budget.allocatedAmount - (budget.spentAmount || 0)) },
+    ])}
+    ${paragraph('Please review spending and adjust the budget if needed.')}
   `;
 
-  const actionButton = createActionButton(budgetUrl, 'Manage Budgets', warningColor);
-
-  const recipientList = Array.isArray(recipients) ? recipients.join(', ') : recipients;
-
-  const mailOptions = {
+  return sendEmail({
     from: DEFAULT_FROM,
-    to: recipientList,
-    subject: `⚠️ Budget Alert: ${department.name} at ${percentUsed.toFixed(0)}% - FY${budget.fiscalYear || new Date().getFullYear()}`,
-    html: getEmailTemplate('Budget Threshold Warning', content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'BUDGET_THRESHOLD_WARNING');
+    to: recipientList(recipients),
+    subject: `Budget alert: ${department.name} at ${percentUsed.toFixed(0)}% - FY${fiscalYear}`,
+    html: getEmailTemplate('Budget alert', content, createActionButton(getRecordUrl('budget'), 'View budgets')),
+  }, 'BUDGET_THRESHOLD_WARNING');
 };
 
 // ==================== GENERIC EMAIL FUNCTION ====================
@@ -704,32 +541,19 @@ const sendBudgetThresholdWarning = async (budget, department, recipients, percen
 /**
  * Send generic email
  */
-const sendGenericEmail = async (to, subject, htmlContent) => {
-  const mailOptions = {
-    from: DEFAULT_FROM,
-    to,
-    subject,
-    html: htmlContent,
-  };
-
-  return await sendEmail(mailOptions, 'GENERIC');
-};
+const sendGenericEmail = async (to, subject, htmlContent) =>
+  sendEmail({ from: DEFAULT_FROM, to, subject, html: htmlContent }, 'GENERIC');
 
 /**
  * Send email using template
  */
-const sendTemplatedEmail = async (to, subject, title, content, actionUrl = null, actionText = null) => {
-  const actionButton = actionUrl ? createActionButton(actionUrl, actionText || 'View Details') : null;
-  
-  const mailOptions = {
+const sendTemplatedEmail = async (to, subject, title, content, actionUrl = null, actionText = null) =>
+  sendEmail({
     from: DEFAULT_FROM,
     to,
     subject,
-    html: getEmailTemplate(title, content, actionButton),
-  };
-
-  return await sendEmail(mailOptions, 'TEMPLATED');
-};
+    html: getEmailTemplate(title, content, actionUrl ? createActionButton(actionUrl, actionText || 'View details') : null),
+  }, 'TEMPLATED');
 
 module.exports = {
   escapeHtml,
@@ -739,29 +563,38 @@ module.exports = {
   sendUserCredentialsEmail,
   sendPasswordResetRequestToAdmin,
   sendPasswordResetEmail,
-  
+
   // PPE Request Workflow
   sendRequestSubmittedToHOD,
   sendRequestApprovedToStores,
   sendPPEReadyForCollection,
   sendRequestRejectedEmail,
-  
+  sendPartiallyFulfilledEmail,
+  sendRequestProcessedEmail,
+
   // Stock & System Alerts
   sendLowStockAlert,
   sendPendingRequestsReminder,
-  
+
   // Budget Notifications
   sendBudgetAllocatedEmail,
   sendBudgetThresholdWarning,
-  
+
   // Generic
+  sendEmail,
   sendGenericEmail,
   sendTemplatedEmail,
-  
+
   // Utilities
   getEmailTemplate,
   createActionButton,
   createInfoBox,
+  createTable,
+  paragraph,
+  heading,
+  htmlToText,
   formatDate,
   FRONTEND_URL,
+  SYSTEM_NAME,
+  DEFAULT_FROM,
 };
