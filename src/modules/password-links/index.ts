@@ -62,15 +62,16 @@ router.post(
   limiter('redeem', 20),
   route(async (req, res) => {
     skipAudit(req);
-    const body = z.object({ token: z.string(), newPassword: newPasswordField }).parse(req.body);
-    if (!token.safeParse(body.token).success) throw invalidLink();
+    const link = token.safeParse(req.body?.token);
+    if (!link.success) throw invalidLink();
+    const { newPassword } = z.object({ newPassword: newPasswordField }).parse(req.body);
 
     const result = await inTransaction(async (t) => {
-      const used = await consumePasswordToken(body.token.trim(), t);
+      const used = await consumePasswordToken(link.data, t);
       if (!used) throw invalidLink();
       const user = await models.User.findByPk(used.user_id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!user?.isActive) throw invalidLink();
-      await user.update({ passwordHash: body.newPassword, mustChangePassword: false }, { transaction: t });
+      await user.update({ passwordHash: newPassword, mustChangePassword: false }, { transaction: t });
       await revokePasswordTokens(user.id, t);
       return { userId: user.id as string, username: user.username as string, purpose: used.purpose };
     });

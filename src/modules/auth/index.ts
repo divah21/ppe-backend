@@ -14,6 +14,7 @@ import { models } from '../../core/db';
 import { AppError, badRequest, fieldError, notFound } from '../../core/errors';
 import { ok, parse, route } from '../../core/http';
 import { defineModule } from '../../core/module';
+import { revokePasswordTokens } from '../../core/password-tokens';
 import { createSession, idleState, revokeSession, revokeUserSessions, rotateSession, touchSession } from '../../core/sessions';
 import {
   clearChallenge,
@@ -262,6 +263,7 @@ router.post(
     if (!(await user.verifyPassword(currentPassword))) throw badRequest('Your current password is incorrect');
 
     await user.update({ passwordHash: newPassword, mustChangePassword: false });
+    await revokePasswordTokens(user.id);
     // Other devices must sign in again with the new password
     await revokeUserSessions(auth.userId, auth.sessionId);
     return ok(res, await toMe((await loadUser(auth.userId))!));
