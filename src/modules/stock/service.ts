@@ -391,7 +391,7 @@ export const updateStock = async (id: string, input: StockUpdateInput) => {
         ppeItemId: row.ppeItemId,
         size: input.size,
         color: input.color,
-        ...genderMatch(input.gender),
+        gender: input.gender,
         location: input.location,
         batchNumber: input.batchNumber,
       },

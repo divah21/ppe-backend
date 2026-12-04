@@ -179,6 +179,7 @@ describe('POST /api/v2/stock', () => {
 
     const legacy = await fx.make('Stock', { ppeItemId: boots.id, size: '10', color: `${fx.tag}-old`, gender: null, quantity: 2, unitPriceUSD: 40, location: 'Main Store' });
     const topped = await write(stores, 'post', '/api/v2/stock').send({ ...body, color: `${fx.tag}-old`, gender: 'unisex' });
+    expect(topped.status).toBe(200);
     expect(topped.body.data).toMatchObject({ merged: true, stock: { id: legacy.id, quantity: 5 } });
   });
 

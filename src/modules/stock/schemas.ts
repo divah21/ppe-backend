@@ -93,7 +93,7 @@ export const stockUpdateBody = z
   .object({
     size: optionalText(50),
     color: optionalText(50),
-    gender: stockGender,
+    gender: z.enum(GENDERS).nullish().transform((v) => v ?? null),
     location: optionalText(100).transform((v) => v ?? 'Main Store'),
     binLocation: optionalText(50),
     minLevel: level.nullish(),

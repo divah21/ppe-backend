@@ -588,7 +588,18 @@ router.post(
       }
 
       // Check if stock entry already exists for this variant
-      const existing = await Stock.findOne({ where: { ppeItemId, size: size || null, color: color || null, gender: gender || null, location: location || 'Main Store' } });
+      // Blank and unisex are the same stock, as in v2
+      const unisex = !gender || gender === 'unisex';
+      const existing = await Stock.findOne({
+        where: {
+          ppeItemId,
+          size: size || null,
+          color: color || null,
+          ...(unisex ? { [Op.or]: [{ gender: 'unisex' }, { gender: null }] } : { gender }),
+          location: location || 'Main Store'
+        },
+        order: [['createdAt', 'ASC']]
+      });
       
       let stock;
       let isUpdate = false;
@@ -656,7 +667,7 @@ router.post(
           batchNumber: batchNumber || null,
           size: size || null,
           color: color || null,
-          gender: gender || null,
+          gender: gender || 'unisex',
           location: location || 'Main Store',
           binLocation: binLocation || null,
           expiryDate: expiryDate || null,
