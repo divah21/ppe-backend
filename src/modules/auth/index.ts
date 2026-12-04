@@ -14,7 +14,7 @@ import { models } from '../../core/db';
 import { AppError, badRequest, notFound } from '../../core/errors';
 import { ok, parse, route } from '../../core/http';
 import { defineModule } from '../../core/module';
-import { createSession, revokeSession, revokeUserSessions, rotateSession } from '../../core/sessions';
+import { createSession, idleState, revokeSession, revokeUserSessions, rotateSession, touchSession } from '../../core/sessions';
 import { changePasswordBody, loginBody } from './schemas';
 import { toMe, verifyCredentials } from './service';
 
@@ -104,6 +104,31 @@ router.get(
   '/me',
   authenticate,
   route(async (req, res) => ok(res, toMe(getAuth(req).user)))
+);
+
+/**
+ * Idle sign-out. POST says the person did something; the client sends it on real input only
+ * (throttled). GET reads the limit and the time idle so far without counting as activity, for
+ * the countdown and for background re-syncs.
+ */
+router.get(
+  '/activity',
+  authenticate,
+  route(async (req, res) => {
+    const state = await idleState(getAuth(req).sessionId);
+    if (!state) throw new AppError('UNAUTHENTICATED', 'Please sign in');
+    return ok(res, state);
+  })
+);
+
+router.post(
+  '/activity',
+  authenticate,
+  route(async (req, res) => {
+    const idleTimeoutMinutes = await touchSession(getAuth(req).sessionId);
+    if (idleTimeoutMinutes === null) throw new AppError('UNAUTHENTICATED', 'Please sign in');
+    return ok(res, { idleTimeoutMinutes, idleSeconds: 0 });
+  })
 );
 
 router.post(
