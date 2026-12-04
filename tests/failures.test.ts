@@ -374,6 +374,13 @@ describe('form lookups', () => {
     expect((await hod.get(`${URL}/options/allocations`)).status).toBe(422);
   });
 
+  it("labels an issue with the mine's calendar day, not the UTC one", async () => {
+    const issued = await ff.allocation(a2, item.id, stock.id, { issueDate: new Date('2026-06-15T00:00:00+02:00') });
+    const res = await hod.get(`${URL}/options/allocations`).query({ employeeId: a2.id });
+    const label = res.body.data.find((o: { id: string }) => o.id === issued.id)?.name;
+    expect(label).toContain('(issued 2026-06-15)');
+  });
+
   it('searches PPE items', async () => {
     const res = await sectionRep.get(`${URL}/options/ppe-items`).query({ q: item.itemCode });
     expect(ids(res)).toEqual([item.id]);
