@@ -83,10 +83,10 @@ export const consumePasswordToken = async (token: string, transaction: Transacti
   return row ?? null;
 };
 
-/** SQL for the expiry of a user's open invite, for list queries. `userCol` must be a trusted column reference. */
-export const openInviteSql = (userCol: string) =>
+/** SQL for the expiry of a user's open link of one purpose, for list queries. `userCol` must be a trusted column reference. */
+export const openLinkSql = (userCol: string, purpose: TokenPurpose) =>
   `(SELECT MAX(pt.expires_at) FROM password_tokens pt
-    WHERE pt.user_id = ${userCol} AND pt.purpose = 'invite' AND pt.consumed_at IS NULL AND pt.revoked_at IS NULL)`;
+    WHERE pt.user_id = ${userCol} AND pt.purpose = '${purpose}' AND pt.consumed_at IS NULL AND pt.revoked_at IS NULL)`;
 
 /**
  * Spent links are kept a month for audit, then deleted. An unused invite stays, even expired,

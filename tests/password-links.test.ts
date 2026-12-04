@@ -199,6 +199,7 @@ describe('admin password reset', () => {
     expect(hours).toBeGreaterThan(23.9);
     expect(hours).toBeLessThanOrEqual(24);
     expect(mails()[0]!.subject).toBe('Reset your PPE System password');
+    expect((await adminAgent.get(`/api/v2/users/${user.id}`)).body.data).toMatchObject({ invite: null, resetLink: { expired: false } });
 
     expect((await agent.get('/api/v2/auth/me')).status).toBe(401);
     // The old password stops working at once

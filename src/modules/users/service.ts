@@ -3,7 +3,7 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
-import { openInviteSql } from '../../core/password-tokens';
+import { openLinkSql } from '../../core/password-tokens';
 import { revokeMcpTokens, revokeUserSessions } from '../../core/sessions';
 import { removeMfa } from '../auth/mfa';
 import { roleLabel } from '../roles/service';
@@ -40,7 +40,7 @@ const userIncludes = (roleName?: string): Includeable[] => [
 ];
 
 /** An open invite marks an account whose holder has not set a password yet. */
-const inviteStatus = (expiresAt: unknown) => {
+const linkStatus = (expiresAt: unknown) => {
   if (!expiresAt) return null;
   const at = new Date(expiresAt as string | Date);
   return { expiresAt: at, expired: at.getTime() <= Date.now() };
@@ -51,7 +51,8 @@ const userAttributes = () => ({
   exclude: ['passwordHash'],
   include: [
     [literal('EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = "User"."id" AND m.enabled_at IS NOT NULL)'), 'twoFactorEnabled'],
-    [literal(openInviteSql('"User"."id"')), 'inviteExpiresAt'],
+    [literal(openLinkSql('"User"."id"', 'invite')), 'inviteExpiresAt'],
+    [literal(openLinkSql('"User"."id"', 'reset')), 'resetExpiresAt'],
   ] as [ReturnType<typeof literal>, string][],
 });
 
@@ -74,7 +75,9 @@ export const toUser = (row: Row) => {
     twoFactorEnabled: !!row.get('twoFactorEnabled'),
     lastLogin: (row.lastLogin as Date | null) ?? null,
     createdAt: row.createdAt as Date,
-    invite: inviteStatus(row.get?.('inviteExpiresAt') ?? row.inviteExpiresAt),
+    invite: linkStatus(row.get?.('inviteExpiresAt')),
+    /** An emailed reset link not used yet; the account has no usable password meanwhile */
+    resetLink: linkStatus(row.get?.('resetExpiresAt')),
     employee: employee
       ? {
           id: employee.id as string,
