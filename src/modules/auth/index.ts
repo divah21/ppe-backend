@@ -24,6 +24,7 @@ import {
   peekChallenge,
   readChallenge,
   secondStepFor,
+  signInExpired,
   regenerateRecoveryCodes,
   removeMfa,
   spendChallenge,
@@ -95,36 +96,37 @@ router.post(
   })
 );
 
+/** Ten failures per key in 15 minutes; successful requests do not count. */
+const failureLimiter = (keyGenerator: (req: Request) => string, message: string) =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator,
+    handler: (_req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message } }),
+  });
+
 // Wrong second-step codes per account and client, on top of the five allowed per challenge. Keyed on
 // the client too, so someone else who knows the password cannot lock the owner out.
-const mfaLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  keyGenerator: (req) => `v2-mfa:${peekChallenge(req)?.userId ?? ''}:${req.ip}`,
-  handler: (_req, res) =>
-    res.status(429).json({
-      error: { code: 'RATE_LIMITED', message: 'Too many wrong codes for this account. Try again in 15 minutes.' },
-    }),
-});
+const mfaLimiter = failureLimiter(
+  (req) => `v2-mfa:${peekChallenge(req)?.userId ?? ''}:${req.ip}`,
+  'Too many wrong codes for this account. Try again in 15 minutes.'
+);
 
 // Wrong passwords or codes on the account's own two-factor settings, per signed-in user
-const accountMfaLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  keyGenerator: (req) => `v2-mfa-account:${req.auth?.userId ?? req.ip}`,
-  handler: (_req, res) =>
-    res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many failed attempts. Try again in 15 minutes.' } }),
-});
+const accountMfaLimiter = failureLimiter(
+  (req) => `v2-mfa-account:${req.auth?.userId ?? req.ip}`,
+  'Too many failed attempts. Try again in 15 minutes.'
+);
+
+// Responses carrying an authenticator key or recovery codes must not be cached anywhere
+const noStore = (res: Response) => res.set('Cache-Control', 'no-store');
 
 const activeUserId = async (challenge: Challenge) => {
   const user = await models.User.findByPk(challenge.userId, { attributes: ['id', 'username', 'isActive'] });
-  if (!user?.isActive) throw new AppError('UNAUTHENTICATED', 'Your sign-in has expired. Enter your username and password again.');
+  if (!user?.isActive) throw signInExpired();
   return user;
 };
 
@@ -133,8 +135,7 @@ router.post(
   '/mfa/enrol/start',
   route(async (req, res) => {
     const user = await activeUserId(readChallenge(req, 'enrol'));
-    res.set('Cache-Control', 'no-store');
-    return ok(res, await startEnrolment(user.id, user.username));
+    return ok(noStore(res), await startEnrolment(user.id, user.username));
   })
 );
 
@@ -175,8 +176,7 @@ router.post(
     const { userId, result: recoveryCodes } = await checkChallengeCode(req, res, 'enrol', confirmEnrolment);
     await audit(req, 'MFA_ENROLLED', 'User', userId, { during: 'sign-in' }, userId);
     const me = await signIn(req, res, userId, { mfa: 'enrolled' });
-    res.set('Cache-Control', 'no-store');
-    return ok(res, { me, recoveryCodes });
+    return ok(noStore(res), { me, recoveryCodes });
   })
 );
 
@@ -255,8 +255,7 @@ router.post(
   authenticate,
   route(async (req, res) => {
     const { userId, user } = getAuth(req);
-    res.set('Cache-Control', 'no-store');
-    return ok(res, await startEnrolment(userId, user.username as string));
+    return ok(noStore(res), await startEnrolment(userId, user.username as string));
   })
 );
 
@@ -272,8 +271,7 @@ router.post(
     // Sessions started with only a password end; this one continues
     await revokeUserSessions(userId, sessionId);
     await audit(req, 'MFA_ENROLLED', 'User', userId, { during: 'account' });
-    res.set('Cache-Control', 'no-store');
-    return ok(res, { recoveryCodes });
+    return ok(noStore(res), { recoveryCodes });
   })
 );
 
@@ -305,8 +303,7 @@ router.post(
     await confirmPassword(req);
     const recoveryCodes = await regenerateRecoveryCodes(getAuth(req).userId);
     await audit(req, 'MFA_RECOVERY_CODES_REGENERATED', 'User', getAuth(req).userId);
-    res.set('Cache-Control', 'no-store');
-    return ok(res, { recoveryCodes });
+    return ok(noStore(res), { recoveryCodes });
   })
 );
 

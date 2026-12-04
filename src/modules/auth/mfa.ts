@@ -203,17 +203,13 @@ export const removeMfa = (userId: string) =>
     return ((meta as { rowCount?: number } | undefined)?.rowCount ?? 0) > 0;
   });
 
-/** Users who still have a live session but no second factor, for when the admin makes it required. */
-export const usersWithoutMfa = async () =>
-  (
-    await sequelize.query<{ user_id: string }>(
-      `SELECT DISTINCT s.user_id FROM auth_sessions s
-       WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
-         AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = s.user_id AND m.enabled_at IS NOT NULL)`,
-      { type: QueryTypes.SELECT }
-    )
-  ).map((r) => r.user_id);
-
+/** Ends every live session of an account without a second factor, for when the admin makes it required. */
+export const revokeSessionsWithoutMfa = () =>
+  sequelize.query(
+    `UPDATE auth_sessions s SET revoked_at = NOW()
+     WHERE s.revoked_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = s.user_id AND m.enabled_at IS NOT NULL)`
+  );
 
 export type ChallengeStage = 'verify' | 'enrol';
 
@@ -258,11 +254,12 @@ export const peekChallenge = (req: Request): Challenge | null => {
   }
 };
 
+export const signInExpired = () =>
+  new AppError('UNAUTHENTICATED', 'Your sign-in has expired. Enter your username and password again.');
+
 export const readChallenge = (req: Request, stage: ChallengeStage): Challenge => {
   const challenge = peekChallenge(req);
-  if (!challenge || challenge.stage !== stage) {
-    throw new AppError('UNAUTHENTICATED', 'Your sign-in has expired. Enter your username and password again.');
-  }
+  if (!challenge || challenge.stage !== stage) throw signInExpired();
   return challenge;
 };
 

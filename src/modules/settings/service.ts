@@ -6,8 +6,7 @@ import { config } from '../../core/config';
 import { inTransaction, models, type Row } from '../../core/db';
 import { fieldError, notFound } from '../../core/errors';
 import { logger } from '../../core/logger';
-import { revokeUserSessions } from '../../core/sessions';
-import { isMfaEnabled, mfaAvailable, mfaRequired, usersWithoutMfa } from '../auth/mfa';
+import { isMfaEnabled, mfaAvailable, mfaRequired, revokeSessionsWithoutMfa } from '../auth/mfa';
 import { CATALOG, categoryBody, findCategory, storedTypeOf, type SettingDef, type SettingValue } from './catalog';
 import { backupHelper, backupPath } from './backups';
 
@@ -142,7 +141,7 @@ export const updateCategory = async (req: Request, key: string, body: unknown, u
     await audit(req, 'SETTINGS_UPDATE', 'Settings', null, { category: key, updatedKeys: changed });
     if (key === 'database') await applyBackupSchedule();
     // Password-only sessions end now, so nobody keeps working without the second step
-    if (requiringMfa) for (const id of await usersWithoutMfa()) await revokeUserSessions(id);
+    if (requiringMfa) await revokeSessionsWithoutMfa();
   }
   return getCategory(key);
 };
