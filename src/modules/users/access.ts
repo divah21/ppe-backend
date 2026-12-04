@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { AuthContext } from '../../core/auth';
-import { models } from '../../core/db';
+import { inTransaction, models } from '../../core/db';
 import { conflict, notFound } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { INVITE_TTL_HOURS, issuePasswordToken, revokePasswordTokens, type TokenPurpose } from '../../core/password-tokens';
@@ -44,12 +44,16 @@ const contactFor = (actor: AuthContext) => {
   return employee?.email ? `${name} (${employee.email})` : name;
 };
 
-const setTemporary = async (user: InstanceType<typeof models.User>, reason: TemporaryReason): Promise<Access> => {
-  const password = temporaryPassword();
-  await revokePasswordTokens(user.id);
-  await user.update({ passwordHash: password, mustChangePassword: true });
-  return { method: 'temporary', reason, temporaryPassword: password };
-};
+/** Sets a temporary password to hand over in person, cancelling any open link. */
+export const setTemporary = (userId: string, reason: TemporaryReason) =>
+  inTransaction(async (t): Promise<Access> => {
+    const row = await models.User.findByPk(userId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!row) throw notFound('User');
+    const password = temporaryPassword();
+    await revokePasswordTokens(userId, t);
+    await row.update({ passwordHash: password, mustChangePassword: true }, { transaction: t });
+    return { method: 'temporary', reason, temporaryPassword: password };
+  });
 
 /**
  * Gives someone a way into their account: a one-time set-password link by email when they have
@@ -66,7 +70,8 @@ export const deliverAccess = async (
     include: [{ model: models.Employee, as: 'employee', attributes: ['firstName', 'lastName', 'email'] }],
   });
   if (!user) throw notFound('User');
-  if (temporary) return setTemporary(user, 'requested');
+  if (!user.isActive) throw conflict('This account is inactive. Activate it first.');
+  if (temporary) return setTemporary(user.id, 'requested');
 
   const settings = await settingValues();
   const email = (user.employee?.email as string | null | undefined)?.trim();
@@ -75,37 +80,35 @@ export const deliverAccess = async (
     : !settings.emailOn || (purpose === 'invite' && !settings.welcomeOn)
       ? 'emailDisabled'
       : null;
-  if (blocked) {
+  if (!email || blocked) {
     if (!fallback) {
       throw conflict(blocked === 'noEmail' ? 'This employee has no email address' : 'Account emails are turned off in Settings');
     }
-    return setTemporary(user, blocked);
+    return setTemporary(user.id, blocked ?? 'noEmail');
   }
 
-  const { token, expiresAt } = await issuePasswordToken(
-    user.id,
-    purpose,
-    purpose === 'invite' ? INVITE_TTL_HOURS : settings.resetHours,
-    actor.userId
-  );
-  // Any old or temporary password stops working: the link is now the only way in
-  await user.update({ passwordHash: unusablePassword(), mustChangePassword: true });
+  // Locking the user serialises concurrent sends, so only the newest link stays open
+  const { token, expiresAt } = await inTransaction(async (t) => {
+    await models.User.findByPk(user.id, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
+    return issuePasswordToken(user.id, purpose, purpose === 'invite' ? INVITE_TTL_HOURS : settings.resetHours, actor.userId, t);
+  });
 
   // In the fragment, so the token never reaches a server log or a Referer header
-  const url = `${mail.FRONTEND_URL}/v2/set-password#token=${token}`;
   const sent = await mail.sendPasswordLinkEmail(purpose, {
     to: email,
     name: user.employee ? `${user.employee.firstName} ${user.employee.lastName}` : user.username,
     username: user.username,
-    url,
+    url: `${mail.FRONTEND_URL}/v2/set-password#token=${token}`,
     expiresAt,
     contact: contactFor(actor),
   });
   if (!sent?.success) {
     logger.warn({ userId: user.id, purpose }, 'Set-password email was not sent');
-    // The unsent link stays open: nobody holds it, and it keeps the account marked as invited
+    // Without a fallback the current password is left alone; the unsent link is useless to anyone
     if (!fallback) throw conflict('The email could not be sent. Try again later.');
-    return setTemporary(user, 'sendFailed');
+    return setTemporary(user.id, 'sendFailed');
   }
-  return { method: 'link', purpose, email: email!, expiresAt };
+  // Only once the link is on its way does any old or temporary password stop working
+  await user.update({ passwordHash: unusablePassword(), mustChangePassword: true });
+  return { method: 'link', purpose, email, expiresAt };
 };

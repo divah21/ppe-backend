@@ -5,7 +5,8 @@ import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
 import { revokeUserSessions } from '../../core/sessions';
 import { conflict } from '../../core/errors';
-import { deliverAccess, type Access } from './access';
+import { logger } from '../../core/logger';
+import { deliverAccess, setTemporary, type Access } from './access';
 import { deleteUser, userSummary } from './admin';
 import { createUserBody, employeeOptionsQuery, resetPasswordBody, updateUserBody, userListQuery } from './schemas';
 import { createUser, employeeOptions, getUser, listUsers, resetTarget, sectionOptions, updateUser } from './service';
@@ -59,7 +60,11 @@ router.post(
   '/',
   route(async (req, res) => {
     const user = await createUser(parse(createUserBody, req.body));
-    const access = await deliverAccess(getAuth(req), user.id, 'invite');
+    // The account exists now; if the link cannot be issued, the admin still gets a way in for them
+    const access = await deliverAccess(getAuth(req), user.id, 'invite').catch((err) => {
+      logger.error({ err, userId: user.id }, 'Could not send the account invite');
+      return setTemporary(user.id, 'sendFailed');
+    });
     await audit(req, 'CREATE', 'User', user.id, { username: user.username, access: accessMeta(access) });
     return ok(noStore(res), withAccess(await getUser(user.id), access), 201);
   })
@@ -93,7 +98,10 @@ router.post(
   route(async (req, res) => {
     const { id } = parse(uuidParam, req.params);
     const user = await getUser(id);
-    if (!user.invite && user.lastLogin) throw conflict('This person has already set up their account. Use Reset password instead.');
+    // Waiting on an invite, or holding a temporary password they have never used
+    if (!user.invite && !(user.mustChangePassword && !user.lastLogin)) {
+      throw conflict('This person has already set up their account. Use Reset password instead.');
+    }
     const access = await deliverAccess(getAuth(req), id, 'invite', { fallback: false });
     await audit(req, 'INVITE_SENT', 'User', id, { access: accessMeta(access) });
     return ok(res, withAccess(await getUser(id), access));

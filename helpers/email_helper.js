@@ -306,6 +306,20 @@ const sendPasswordResetEmail = async (user, newPassword) => {
   }, 'PASSWORD_RESET_COMPLETE');
 };
 
+const TIME_ZONE = process.env.TIMEZONE || 'Africa/Harare';
+
+/** With the zone, since readers may not share the server's clock. */
+const formatExpiry = (date) =>
+  new Date(date).toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: TIME_ZONE,
+    timeZoneName: 'short',
+  });
+
 /**
  * A one-time set-password link: an invite for a new account or a password reset. Takes plain
  * text and escapes it here. `contact` is who to ask for help, e.g. the administrator.
@@ -323,7 +337,7 @@ const sendPasswordLinkEmail = async (purpose, { to, name, username, url, expires
       : `We received a request to reset the password for your ${SYSTEM_NAME} account.`)}
     ${createInfoBox(null, [
       { label: 'Username', value: escapeHtml(username) },
-      { label: 'Link expires', value: formatDate(expiresAt) },
+      { label: 'Link expires', value: formatExpiry(expiresAt) },
     ])}
     ${createActionButton(url, invite ? 'Set your password' : 'Choose a new password')}
     ${paragraph(`The link works once. ${invite

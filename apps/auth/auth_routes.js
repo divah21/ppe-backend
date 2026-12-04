@@ -10,6 +10,7 @@ const {
   changePasswordValidation
 } = require('../../validations/auth_validation');
 const { sendPasswordResetRequestToAdmin, sendPasswordResetEmail } = require('../../helpers/email_helper');
+const { revokePasswordTokens } = require('../../src/core/password-tokens');
 
 // Helper to include employee with full details
 const employeeInclude = {
@@ -237,6 +238,8 @@ router.put('/change-password', authenticate, changePasswordValidation, validate,
       passwordHash: newPassword, // Will be hashed by hook
       mustChangePassword: false
     });
+    // Emailed set-password links must not outlive a password set another way
+    await revokePasswordTokens(user.id);
 
     // Create audit log
     await createAuditLog(
@@ -372,6 +375,7 @@ router.post('/admin-reset-password/:userId', authenticate, async (req, res, next
       passwordHash: newPassword, // Will be hashed by hook
       mustChangePassword: true
     });
+    await revokePasswordTokens(user.id);
 
     // Send email notification to user
     const userEmail = user.employee?.email || user.email;

@@ -2,6 +2,7 @@ import request from 'supertest';
 import { Op } from 'sequelize';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { models, sequelize } from '../src/core/db';
+import { issuePasswordToken } from '../src/core/password-tokens';
 import { prepareV2 } from '../src/v2';
 import { ORIGIN, app, createFixtures, signIn, write } from './helpers';
 
@@ -225,6 +226,46 @@ describe('admin password reset', () => {
     const user = await newUser();
     const res = await write(adminAgent, 'post', `/api/v2/users/${user.id}/reset-password`);
     expect(res.body.data.access).toMatchObject({ method: 'link', purpose: 'invite' });
+  });
+});
+
+describe('review fixes', () => {
+  it('keeps a temporary password working when a resent invite cannot be emailed', async () => {
+    const user = await newUser(null);
+    await models.Employee.update({ email: `${fx.tag}-late@example.test` }, { where: { id: user.employee.id } });
+    sent.mockRejectedValue(new Error('SMTP down'));
+    expect((await write(adminAgent, 'post', `/api/v2/users/${user.id}/invite`)).status).toBe(409);
+    await signIn(user.username, user.temporaryPassword);
+  });
+
+  it('will not resend an invite once the password is set, even before the first sign-in', async () => {
+    const user = await newUser();
+    await post('/redeem', { token: linkIn(mails()[0]!), newPassword: 'Chosen-pass-123' });
+    expect((await write(adminAgent, 'post', `/api/v2/users/${user.id}/invite`)).status).toBe(409);
+    await signIn(user.username, 'Chosen-pass-123');
+  });
+
+  it('refuses links for inactive accounts', async () => {
+    const user = await newUser();
+    await models.User.update({ isActive: false }, { where: { id: user.id } });
+    expect((await write(adminAgent, 'post', `/api/v2/users/${user.id}/invite`)).status).toBe(409);
+    expect((await post('/inspect', { token: linkIn(mails()[0]!) })).status).toBe(400);
+  });
+
+  it('answers a missing token like any bad link', async () => {
+    const res = await post('/redeem', { newPassword: 'Chosen-pass-123' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toMatch(/invalid or has expired/);
+  });
+
+  it('cancels open links when the password is changed another way', async () => {
+    const user = await newUser();
+    await post('/redeem', { token: linkIn(mails()[0]!), newPassword: 'Chosen-pass-123' });
+    const { token } = await issuePasswordToken(user.id, 'reset', 1, null);
+    const agent = await signIn(user.username, 'Chosen-pass-123');
+    const res = await write(agent, 'post', '/api/v2/auth/change-password').send({ currentPassword: 'Chosen-pass-123', newPassword: 'Other-pass-456' });
+    expect(res.status).toBe(200);
+    expect((await post('/inspect', { token })).status).toBe(400);
   });
 });
 
