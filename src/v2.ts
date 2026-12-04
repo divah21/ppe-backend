@@ -9,6 +9,7 @@ import { sequelize } from './core/db';
 import { logger } from './core/logger';
 import { ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
+import { ensurePasswordTokenTable, purgeStalePasswordTokens } from './core/password-tokens';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 
 // Cross-site requests never reach this router: the app-level CORS allowlist rejects any
@@ -59,15 +60,18 @@ export const prepareV2 = async () => {
   await ensureTransferSchema();
   if (configError) return;
   await ensureSessionTable();
+  await ensurePasswordTokenTable();
   await ensureIndexes(sequelize);
   await purgeStaleSessions();
+  await purgeStalePasswordTokens();
 };
 
 /** Periodic upkeep for the long-running server (the API is a single PM2 fork). */
 export const startV2Maintenance = () => {
   if (configError) return;
   setInterval(
-    () => purgeStaleSessions().catch((err) => logger.error({ err }, 'auth session purge failed')),
+    () =>
+      Promise.all([purgeStaleSessions(), purgeStalePasswordTokens()]).catch((err) => logger.error({ err }, 'auth purge failed')),
     6 * 60 * 60 * 1000
   ).unref();
 };
