@@ -30,98 +30,26 @@ const {
 
 // Import email helper
 const {
-  sendLowStockAlert,
-  sendTemplatedEmail,
-  FRONTEND_URL
+  sendEmail: sendHelperEmail,
+  getEmailTemplate,
+  createActionButton,
+  createTable,
+  paragraph,
+  heading,
+  escapeHtml,
+  FRONTEND_URL,
+  DEFAULT_FROM,
 } = require('../helpers/email_helper');
-
-const transporter = require('../helpers/mailer_transport');
-const emailLogger = require('../helpers/email_logger');
 
 // Configuration
 const RENEWAL_WARNING_DAYS = 10; // Send reminders for renewals due in 10 days or less
 const CRITICAL_STOCK_THRESHOLD = 0.3; // 30% of min level = critical
-const SYSTEM_NAME = 'PPE Management System';
-const BRAND_COLOR = '#2563EB';
-const BRAND_SECONDARY = '#1E40AF';
 
-// Single source of truth for the sender shown to recipients.
-//
-// The address MUST be the mailbox we authenticate to SMTP as - Gmail rejects
-// anything else with "553 ... not owned by user" - so it defaults to
-// EMAIL_USER. Only the display name is branded, which is what recipients
-// actually see in their inbox.
-const DEFAULT_FROM = process.env.EMAIL_FROM
-  || (process.env.EMAIL_USER ? `"${SYSTEM_NAME}" <${process.env.EMAIL_USER}>` : SYSTEM_NAME);
-
-/**
- * Get email template
- */
-const getEmailTemplate = (title, content, actionButton = null) => {
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    </head>
-    <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f5;">
-      <div style="max-width: 600px; margin: 0 auto; background-color: #f4f4f5; padding: 20px;">
-        <!-- Header -->
-        <div style="background: linear-gradient(135deg, ${BRAND_COLOR} 0%, ${BRAND_SECONDARY} 100%); color: white; padding: 30px; text-align: center; border-radius: 12px 12px 0 0;">
-          <h1 style="margin: 0; font-size: 28px; font-weight: 700;">🛡️ ${SYSTEM_NAME}</h1>
-          <p style="margin: 8px 0 0 0; opacity: 0.9; font-size: 14px;">Personal Protective Equipment Management</p>
-        </div>
-        
-        <!-- Content -->
-        <div style="background-color: white; padding: 30px; border-left: 1px solid #e5e7eb; border-right: 1px solid #e5e7eb;">
-          <h2 style="color: ${BRAND_COLOR}; margin-top: 0; font-size: 22px; border-bottom: 2px solid #e5e7eb; padding-bottom: 15px;">${title}</h2>
-          ${content}
-          
-          ${actionButton ? `
-            <div style="text-align: center; margin: 30px 0;">
-              ${actionButton}
-            </div>
-          ` : ''}
-        </div>
-        
-        <!-- Footer -->
-        <div style="background-color: #1f2937; padding: 25px; text-align: center; color: #9ca3af; border-radius: 0 0 12px 12px;">
-          <p style="margin: 0; font-size: 13px;">
-            This is an automated message from ${SYSTEM_NAME}.<br>
-            Please do not reply directly to this email.
-          </p>
-          <p style="margin: 15px 0 0 0; font-size: 12px; color: #6b7280;">
-            © ${new Date().getFullYear()} ${SYSTEM_NAME}. All rights reserved.
-          </p>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
-};
-
-/**
- * Create action button HTML
- */
-const createActionButton = (url, text, color = BRAND_COLOR) => {
-  return `<a href="${url}" style="background-color: ${color}; color: white; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; display: inline-block; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">${text}</a>`;
-};
-
-/**
- * Send email utility
- */
+/** The shared sender, with a console line for the cron log; it already logs failures. */
 const sendEmail = async (mailOptions, emailType) => {
-  try {
-    const result = await transporter.sendMail(mailOptions);
-    emailLogger.logEmailSent(mailOptions.to, mailOptions.subject, emailType);
-    console.log(`✅ ${emailType} email sent to: ${mailOptions.to}`);
-    return { success: true, messageId: result.messageId };
-  } catch (error) {
-    emailLogger.logEmailError(mailOptions.to, mailOptions.subject, emailType, error);
-    console.error(`❌ Failed to send ${emailType} email to ${mailOptions.to}:`, error.message);
-    return { success: false, error: error.message };
-  }
+  const result = await sendHelperEmail(mailOptions, emailType);
+  if (result.success) console.log(`${emailType} email sent to: ${mailOptions.to}`);
+  return result;
 };
 
 /**
@@ -297,69 +225,22 @@ const sendLowStockAlerts = async () => {
 
   // Build email content
   const allItems = [...criticalStockItems, ...lowStockItems];
-  
-  const criticalSection = criticalStockItems.length > 0 ? `
-    <div style="background-color: #FEE2E2; border: 1px solid #DC2626; border-left: 4px solid #DC2626; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #991B1B; font-weight: 600;">🚨 CRITICAL - ${criticalStockItems.length} item(s) at critical levels</p>
-      <p style="margin: 5px 0 0 0; color: #991B1B; font-size: 13px;">These items are at 30% or below minimum stock level and need immediate attention!</p>
-    </div>
-  ` : '';
-
-  const lowSection = lowStockItems.length > 0 ? `
-    <div style="background-color: #FEF3C7; border: 1px solid #F59E0B; border-left: 4px solid #F59E0B; padding: 15px; border-radius: 8px; margin: 20px 0;">
-      <p style="margin: 0; color: #92400E; font-weight: 600;">⚠️ LOW STOCK - ${lowStockItems.length} item(s) below minimum</p>
-      <p style="margin: 5px 0 0 0; color: #92400E; font-size: 13px;">These items require restocking soon.</p>
-    </div>
-  ` : '';
-
-  const itemsTable = `
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0; font-size: 14px;">
-      <thead>
-        <tr style="background-color: #374151; color: white;">
-          <th style="padding: 12px; text-align: left;">Item Name</th>
-          <th style="padding: 12px; text-align: left;">Code</th>
-          <th style="padding: 12px; text-align: center;">Current</th>
-          <th style="padding: 12px; text-align: center;">Min Level</th>
-          <th style="padding: 12px; text-align: center;">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${allItems.map(item => `
-          <tr style="border-bottom: 1px solid #E5E7EB;">
-            <td style="padding: 10px;">${item.name}</td>
-            <td style="padding: 10px; color: #6B7280; font-family: monospace;">${item.itemCode || '-'}</td>
-            <td style="padding: 10px; text-align: center; font-weight: 600; color: ${item.status === 'critical' ? '#DC2626' : '#F59E0B'};">${item.currentStock}</td>
-            <td style="padding: 10px; text-align: center;">${item.minStockLevel}</td>
-            <td style="padding: 10px; text-align: center;">
-              <span style="padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; ${item.status === 'critical' ? 'background-color: #FEE2E2; color: #DC2626;' : 'background-color: #FEF3C7; color: #92400E;'}">
-                ${item.status === 'critical' ? 'CRITICAL' : 'LOW'}
-              </span>
-            </td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  `;
 
   const content = `
-    <p style="color: #374151; line-height: 1.6;">
-      This is your daily stock level report. The following PPE items require attention:
-    </p>
-    ${criticalSection}
-    ${lowSection}
-    ${itemsTable}
-    <p style="color: #374151; line-height: 1.6;">
-      <strong>Action Required:</strong> Please review and initiate procurement for items that are running low.
-    </p>
+    ${paragraph('This is the daily stock report. These PPE items need attention:')}
+    ${paragraph(`Critical (at or below 30% of minimum): ${criticalStockItems.length}<br>Low (below minimum): ${lowStockItems.length}`)}
+    ${createTable(
+      ['Item', 'Code', 'In stock', 'Minimum', 'Status'],
+      allItems.map(item => [escapeHtml(item.name), escapeHtml(item.itemCode || '-'), item.currentStock, item.minStockLevel, item.status === 'critical' ? 'Critical' : 'Low'])
+    )}
+    ${paragraph('Please reorder items that are running low.')}
   `;
-
-  const actionButton = createActionButton(`${FRONTEND_URL}/stores/stock`, 'View Stock Inventory', '#DC2626');
 
   const mailOptions = {
     from: DEFAULT_FROM,
     to: recipients.join(', '),
-    subject: `🚨 Daily Stock Alert: ${criticalStockItems.length} Critical, ${lowStockItems.length} Low Stock Items`,
-    html: getEmailTemplate('Stock Level Alert', content, actionButton)
+    subject: `Daily stock report: ${criticalStockItems.length} critical, ${lowStockItems.length} low`,
+    html: getEmailTemplate('Daily stock report', content, createActionButton(`${FRONTEND_URL}/v2/stock`, 'View stock'))
   };
 
   await sendEmail(mailOptions, 'DAILY_STOCK_ALERT');
@@ -455,51 +336,21 @@ const getUpcomingRenewals = async () => {
 const sendEmployeeRenewalReminder = async (employee, renewals) => {
   if (!employee?.email) return;
 
-  const itemsList = renewals.map(r => `
-    <tr style="border-bottom: 1px solid #E5E7EB;">
-      <td style="padding: 10px;">${r.ppeItem.name}</td>
-      <td style="padding: 10px; text-align: center;">${r.size || 'N/A'}</td>
-      <td style="padding: 10px; text-align: center;">${new Date(r.renewalDate).toLocaleDateString('en-GB')}</td>
-      <td style="padding: 10px; text-align: center;">
-        <span style="padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; ${r.daysUntilRenewal <= 3 ? 'background-color: #FEE2E2; color: #DC2626;' : 'background-color: #FEF3C7; color: #92400E;'}">
-          ${r.daysUntilRenewal} day${r.daysUntilRenewal !== 1 ? 's' : ''}
-        </span>
-      </td>
-    </tr>
-  `).join('');
-
   const content = `
-    <p style="color: #374151; line-height: 1.6;">
-      Dear <strong>${employee.firstName} ${employee.lastName}</strong>,
-    </p>
-    <p style="color: #374151; line-height: 1.6;">
-      This is a reminder that the following PPE items are due for renewal soon:
-    </p>
-    
-    <table style="width: 100%; border-collapse: collapse; margin: 15px 0; font-size: 14px;">
-      <thead>
-        <tr style="background-color: ${BRAND_COLOR}; color: white;">
-          <th style="padding: 12px; text-align: left;">PPE Item</th>
-          <th style="padding: 12px; text-align: center;">Size</th>
-          <th style="padding: 12px; text-align: center;">Renewal Date</th>
-          <th style="padding: 12px; text-align: center;">Days Left</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsList}
-      </tbody>
-    </table>
-    
-    <p style="color: #374151; line-height: 1.6;">
-      Please contact your Section Representative or the Stores department to arrange for your PPE renewal.
-    </p>
+    ${paragraph(`Hello ${escapeHtml(employee.firstName)} ${escapeHtml(employee.lastName)},`)}
+    ${paragraph('These PPE items are due for renewal soon:')}
+    ${createTable(
+      ['PPE item', 'Size', 'Renewal date', 'Days left'],
+      renewals.map(r => [escapeHtml(r.ppeItem.name), escapeHtml(r.size || 'N/A'), new Date(r.renewalDate).toLocaleDateString('en-GB'), r.daysUntilRenewal])
+    )}
+    ${paragraph('Please contact your section representative or Stores to arrange the renewal.')}
   `;
 
   const mailOptions = {
     from: DEFAULT_FROM,
     to: employee.email,
-    subject: `🔔 PPE Renewal Reminder - ${renewals.length} Item(s) Due Soon`,
-    html: getEmailTemplate('PPE Renewal Reminder', content)
+    subject: `PPE renewal reminder: ${renewals.length} item(s) due soon`,
+    html: getEmailTemplate('PPE renewal reminder', content)
   };
 
   await sendEmail(mailOptions, 'EMPLOYEE_RENEWAL_REMINDER');
@@ -517,46 +368,19 @@ const sendManagementRenewalSummary = async (renewalsByDepartment, recipientType,
   for (const [deptName, data] of Object.entries(renewalsByDepartment)) {
     totalRenewals += data.renewals.length;
     
-    const itemsList = data.renewals.slice(0, 10).map(r => `
-      <tr style="border-bottom: 1px solid #E5E7EB;">
-        <td style="padding: 8px;">${r.employee.firstName} ${r.employee.lastName}</td>
-        <td style="padding: 8px; color: #6B7280; font-size: 12px;">${r.employee.worksNumber || '-'}</td>
-        <td style="padding: 8px;">${r.ppeItem.name}</td>
-        <td style="padding: 8px; text-align: center;">${new Date(r.renewalDate).toLocaleDateString('en-GB')}</td>
-        <td style="padding: 8px; text-align: center;">
-          <span style="padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; ${r.daysUntilRenewal <= 3 ? 'background-color: #FEE2E2; color: #DC2626;' : 'background-color: #FEF3C7; color: #92400E;'}">
-            ${r.daysUntilRenewal}d
-          </span>
-        </td>
-      </tr>
-    `).join('');
-
     summaryContent += `
-      <div style="margin: 20px 0; border: 1px solid #E5E7EB; border-radius: 8px; overflow: hidden;">
-        <div style="background-color: #F3F4F6; padding: 12px 15px; border-bottom: 1px solid #E5E7EB;">
-          <strong style="color: #374151;">${deptName}</strong>
-          <span style="float: right; color: #6B7280; font-size: 13px;">${data.renewals.length} renewal(s)</span>
-        </div>
-        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-          <thead>
-            <tr style="background-color: #F9FAFB;">
-              <th style="padding: 8px; text-align: left; color: #6B7280; font-weight: 600;">Employee</th>
-              <th style="padding: 8px; text-align: left; color: #6B7280; font-weight: 600;">Works #</th>
-              <th style="padding: 8px; text-align: left; color: #6B7280; font-weight: 600;">PPE Item</th>
-              <th style="padding: 8px; text-align: center; color: #6B7280; font-weight: 600;">Due Date</th>
-              <th style="padding: 8px; text-align: center; color: #6B7280; font-weight: 600;">Days</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${itemsList}
-          </tbody>
-        </table>
-        ${data.renewals.length > 10 ? `
-          <div style="padding: 10px; text-align: center; color: #6B7280; font-size: 12px; background-color: #F9FAFB;">
-            ... and ${data.renewals.length - 10} more renewal(s)
-          </div>
-        ` : ''}
-      </div>
+      ${heading(`${escapeHtml(deptName)} (${data.renewals.length})`)}
+      ${createTable(
+        ['Employee', 'Works no.', 'PPE item', 'Due', 'Days'],
+        data.renewals.slice(0, 10).map(r => [
+          `${escapeHtml(r.employee.firstName)} ${escapeHtml(r.employee.lastName)}`,
+          escapeHtml(r.employee.worksNumber || '-'),
+          escapeHtml(r.ppeItem.name),
+          new Date(r.renewalDate).toLocaleDateString('en-GB'),
+          r.daysUntilRenewal,
+        ])
+      )}
+      ${data.renewals.length > 10 ? paragraph(`And ${data.renewals.length - 10} more.`) : ''}
     `;
   }
 
@@ -565,29 +389,13 @@ const sendManagementRenewalSummary = async (renewalsByDepartment, recipientType,
     .filter(r => r.daysUntilRenewal <= 3).length;
 
   const content = `
-    <p style="color: #374151; line-height: 1.6;">
-      This is your daily PPE renewal summary. The following employees have PPE items due for renewal within the next ${RENEWAL_WARNING_DAYS} days:
-    </p>
-    
-    <div style="display: flex; gap: 15px; margin: 20px 0;">
-      <div style="flex: 1; background-color: #EFF6FF; border: 1px solid #3B82F6; padding: 15px; border-radius: 8px; text-align: center;">
-        <div style="font-size: 28px; font-weight: 700; color: #1E40AF;">${totalRenewals}</div>
-        <div style="font-size: 13px; color: #3B82F6;">Total Renewals</div>
-      </div>
-      <div style="flex: 1; background-color: #FEE2E2; border: 1px solid #DC2626; padding: 15px; border-radius: 8px; text-align: center;">
-        <div style="font-size: 28px; font-weight: 700; color: #DC2626;">${urgentCount}</div>
-        <div style="font-size: 13px; color: #DC2626;">Urgent (≤3 days)</div>
-      </div>
-    </div>
-    
+    ${paragraph(`These employees have PPE due for renewal in the next ${RENEWAL_WARNING_DAYS} days.`)}
+    ${paragraph(`Total: ${totalRenewals}<br>Due within 3 days: ${urgentCount}`)}
     ${summaryContent}
-    
-    <p style="color: #374151; line-height: 1.6;">
-      <strong>Action Required:</strong> Please ensure these employees are contacted and their PPE renewals are processed promptly.
-    </p>
+    ${paragraph('Please make sure these renewals are processed on time.')}
   `;
 
-  const actionButton = createActionButton(`${FRONTEND_URL}/stores/allocations`, 'View Allocations', BRAND_COLOR);
+  const actionButton = createActionButton(`${FRONTEND_URL}/v2/allocations/renewals`, 'View renewals');
 
   const emailList = recipients.map(r => r.employee?.email || r.email).filter(Boolean);
   
@@ -596,8 +404,8 @@ const sendManagementRenewalSummary = async (renewalsByDepartment, recipientType,
   const mailOptions = {
     from: DEFAULT_FROM,
     to: emailList.join(', '),
-    subject: `📋 Daily PPE Renewal Summary - ${totalRenewals} Renewal(s) Due (${urgentCount} Urgent)`,
-    html: getEmailTemplate('PPE Renewal Summary', content, actionButton)
+    subject: `PPE renewals due: ${totalRenewals} (${urgentCount} within 3 days)`,
+    html: getEmailTemplate('PPE renewals due', content, actionButton)
   };
 
   await sendEmail(mailOptions, `${recipientType.toUpperCase()}_RENEWAL_SUMMARY`);

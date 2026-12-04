@@ -13,10 +13,9 @@ const {
   sendRequestApprovedToStores, 
   sendPPEReadyForCollection,
   sendRequestRejectedEmail,
-  sendTemplatedEmail,
+  sendPartiallyFulfilledEmail,
   escapeHtml,
-  toEmailRecipient,
-  FRONTEND_URL
+  toEmailRecipient
 } = require('../../helpers/email_helper');
 
 // Requires the request to be loaded with the 'createdBy' include
@@ -591,24 +590,33 @@ router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', '
               include: [{ model: Employee, as: 'employee' }]
             });
 
-            const ppeItems = updatedRequest.items?.map(item => ({
-              name: item.ppeItem?.name || 'Unknown Item',
-              quantity: item.quantity
-            })) || [];
+            const target = updatedRequest.targetEmployee;
+            const requestForEmail = {
+              id: request.id,
+              requestNumber: request.requestNumber,
+              createdAt: request.createdAt,
+              reason: request.comment ? escapeHtml(request.comment) : null,
+              items: (updatedRequest.items || []).map(item => ({
+                name: escapeHtml(item.ppeItem?.name || 'PPE item'),
+                quantity: item.quantity,
+                size: item.size ? escapeHtml(item.size) : null
+              }))
+            };
+            const employeeForEmail = {
+              ...toEmailRecipient(target),
+              worksNumber: escapeHtml(target?.worksNumber || 'N/A'),
+              section: escapeHtml(section?.name || 'N/A'),
+              department: escapeHtml(section?.department?.name || 'N/A')
+            };
 
             for (const hodUser of hodUsers) {
               const hodEmail = hodUser.employee?.email || hodUser.email;
               if (hodEmail) {
-                await sendRequestSubmittedToHOD({
-                  hodName: hodUser.employee?.fullName || hodUser.username,
-                  hodEmail,
-                  employeeName: updatedRequest.targetEmployee?.fullName || 'Unknown Employee',
-                  sectionName: section?.name || 'Unknown Section',
-                  departmentName: section?.department?.name || 'Unknown Department',
-                  requestType: request.requestType,
-                  ppeItems,
-                  requestId: request.id
-                });
+                await sendRequestSubmittedToHOD(
+                  requestForEmail,
+                  employeeForEmail,
+                  { ...toEmailRecipient(hodUser.employee || { firstName: hodUser.username, lastName: '' }), email: hodEmail }
+                );
               }
             }
           }
@@ -1115,37 +1123,12 @@ router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), auditLo
       const allocatedItems = fullAllocations.map(a => ({ ppeName: escapeHtml(a.ppeItem?.name || a.ppeItemId), quantity: a.quantity, size: escapeHtml(a.size || 'Standard') }));
       const pending = pendingItems || [];
 
+      const recipient = toEmailRecipient(request.targetEmployee || request.employee);
       if (pending.length === 0) {
-        await sendPPEReadyForCollection(request, toEmailRecipient(request.targetEmployee || request.employee), allocatedItems);
+        await sendPPEReadyForCollection(request, recipient, allocatedItems);
       } else {
-        const allocatedRows = allocatedItems.map(i => `<tr><td style="padding:10px;border-bottom:1px solid #E5E7EB;">${i.ppeName}</td><td style="padding:10px;border-bottom:1px solid #E5E7EB;text-align:center;">${i.quantity}</td><td style="padding:10px;border-bottom:1px solid #E5E7EB;">${i.size}</td></tr>`).join('') || '<tr><td colspan="3" style="padding:10px;">No items allocated</td></tr>';
-        const pendingRows = pending.map(p => `<tr><td style="padding:10px;border-bottom:1px solid #E5E7EB;">${escapeHtml(p.name)}</td><td style="padding:10px;border-bottom:1px solid #E5E7EB;text-align:center;">${p.requested}</td><td style="padding:10px;border-bottom:1px solid #E5E7EB;">${escapeHtml(p.size || 'N/A')}</td></tr>`).join('') || '<tr><td colspan="3" style="padding:10px;">No pending items</td></tr>';
-
-        const content = `
-          <p style="color: #374151; line-height: 1.6;">Hello <strong>${(request.targetEmployee && escapeHtml(request.targetEmployee.firstName + ' ' + request.targetEmployee.lastName)) || 'Employee'}</strong>,</p>
-          <p style="color: #374151; line-height: 1.6;">Your PPE request has been <strong>partially fulfilled</strong>. Some items have been allocated and are ready for collection; others are pending due to insufficient stock.</p>
-          <h3 style="color: #2563EB; margin-top: 18px;">Items Allocated</h3>
-          <table style="width:100%; border-collapse: collapse; margin: 8px 0;">
-            <thead>
-              <tr style="background-color:#10B981;color:white;"><th style="padding:12px;text-align:left;">PPE Item</th><th style="padding:12px;text-align:center;">Quantity</th><th style="padding:12px;text-align:left;">Size</th></tr>
-            </thead>
-            <tbody>
-              ${allocatedRows}
-            </tbody>
-          </table>
-          <h3 style="color: #2563EB; margin-top: 18px;">Items Pending</h3>
-          <table style="width:100%; border-collapse: collapse; margin: 8px 0;">
-            <thead>
-              <tr style="background-color:#F59E0B;color:white;"><th style="padding:12px;text-align:left;">PPE Item</th><th style="padding:12px;text-align:center;">Requested</th><th style="padding:12px;text-align:left;">Size</th></tr>
-            </thead>
-            <tbody>
-              ${pendingRows}
-            </tbody>
-          </table>
-          <p style="color: #374151; line-height: 1.6;">Allocated items are available at Stores. We will notify you when pending items become available.</p>
-        `;
-
-        await sendTemplatedEmail(request.targetEmployee?.email || request.employee?.email, `PPE Partially Fulfilled - #${request.requestNumber || request.id}`, 'PPE Partially Fulfilled', content, `${FRONTEND_URL}/stores/allocations/${request.id}`, 'View Request');
+        const pendingLines = pending.map(p => ({ ppeName: escapeHtml(p.name), quantity: p.requested, size: escapeHtml(p.size || 'N/A') }));
+        await sendPartiallyFulfilledEmail(recipient.email, request, recipient, allocatedItems, pendingLines);
       }
     } catch (emailErr) {
       console.error('Error sending fulfillment emails from requests controller:', emailErr);

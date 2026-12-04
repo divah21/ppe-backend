@@ -300,20 +300,13 @@ router.post('/request-password-reset', async (req, res, next) => {
       });
 
       const userName = user.employee?.fullName || user.username;
-      const userEmail = user.employee?.email || 'Not specified';
 
-      for (const admin of adminUsers) {
-        const adminEmail = admin.employee?.email || admin.email;
-        if (adminEmail) {
-          await sendPasswordResetRequestToAdmin({
-            adminName: admin.employee?.fullName || admin.username,
-            adminEmail,
-            requestingUserName: userName,
-            requestingUsername: user.username,
-            requestingUserEmail: userEmail,
-            reason: reason || 'User did not provide a reason'
-          });
-        }
+      const adminEmails = [...new Set(adminUsers.map(admin => admin.employee?.email || admin.email).filter(Boolean))];
+      if (adminEmails.length > 0) {
+        await sendPasswordResetRequestToAdmin(
+          { name: userName, username: user.username, email: user.employee?.email, reason },
+          adminEmails
+        );
       }
     }
 
