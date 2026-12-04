@@ -19,3 +19,12 @@ export const changePasswordBody = z
     path: ['newPassword'],
     message: 'Choose a password different from your current one',
   });
+
+/** An authenticator code (6 digits) or a recovery code such as abcde-12345. */
+export const mfaCodeBody = z.object({
+  code: z.string().trim().min(6, 'Enter the code').max(20, 'Enter the code'),
+});
+
+export const passwordConfirmBody = z.object({
+  password: z.string().min(1, 'Enter your password').max(200),
+});

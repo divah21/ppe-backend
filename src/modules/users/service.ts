@@ -5,6 +5,7 @@ import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { revokeUserSessions } from '../../core/sessions';
+import { removeMfa } from '../auth/mfa';
 import { roleLabel } from '../roles/service';
 import type { CreateUserInput, UpdateUserInput, UserListQuery } from './schemas';
 
@@ -37,6 +38,14 @@ const userIncludes = (roleName?: string): Includeable[] => [
   { model: models.Section, as: 'managedSection', attributes: ['id', 'name'] },
 ];
 
+// Whether the account has a confirmed authenticator, without loading the secret
+const userAttributes = {
+  exclude: ['passwordHash'],
+  include: [
+    [literal('EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = "User"."id" AND m.enabled_at IS NOT NULL)'), 'twoFactorEnabled'],
+  ] as [ReturnType<typeof literal>, string][],
+};
+
 const ref = (row: Row | null | undefined) => (row ? { id: row.id as string, name: row.name as string } : null);
 
 export const toUser = (row: Row) => {
@@ -52,6 +61,7 @@ export const toUser = (row: Row) => {
     },
     isActive: !!row.isActive,
     mustChangePassword: !!row.mustChangePassword,
+    twoFactorEnabled: !!row.get('twoFactorEnabled'),
     lastLogin: (row.lastLogin as Date | null) ?? null,
     createdAt: row.createdAt as Date,
     employee: employee
@@ -116,7 +126,7 @@ export const listUsers = async (q: UserListQuery) => {
 
   const { rows, count } = await models.User.findAndCountAll({
     where: { [Op.and]: where },
-    attributes: { exclude: ['passwordHash'] },
+    attributes: userAttributes,
     include: userIncludes(q.role),
     order: sortOrder(q),
     distinct: true,
@@ -128,7 +138,7 @@ export const listUsers = async (q: UserListQuery) => {
 
 export const getUser = async (id: string, transaction?: Transaction) => {
   const row = await models.User.findByPk(id, {
-    attributes: { exclude: ['passwordHash'] },
+    attributes: userAttributes,
     include: userIncludes(),
     transaction,
   });
@@ -326,4 +336,14 @@ export const resetPassword = async (auth: AuthContext, id: string) => {
   });
   await revokeUserSessions(id);
   return { id, username, mustChangePassword: true, temporaryPassword: password };
+};
+
+/** Clears a user's authenticator, for a lost phone: they set up a new one at their next sign-in. */
+export const resetTwoFactor = async (auth: AuthContext, id: string) => {
+  if (id === auth.userId) throw conflict('Use Two-factor sign-in in your account menu to change your own');
+  const row = await models.User.findByPk(id, { attributes: ['id'] });
+  if (!row) throw notFound('User');
+  if (!(await removeMfa(id))) throw conflict('This user does not have two-factor sign-in');
+  await revokeUserSessions(id);
+  return getUser(id);
 };
