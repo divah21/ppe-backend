@@ -306,6 +306,40 @@ const sendPasswordResetEmail = async (user, newPassword) => {
   }, 'PASSWORD_RESET_COMPLETE');
 };
 
+/**
+ * A one-time set-password link: an invite for a new account or a password reset. Takes plain
+ * text and escapes it here. `contact` is who to ask for help, e.g. the administrator.
+ */
+const sendPasswordLinkEmail = async (purpose, { to, name, username, url, expiresAt, contact }) => {
+  const invite = purpose === 'invite';
+  const title = invite ? 'Set up your PPE System account' : 'Reset your PPE System password';
+  const help = contact
+    ? `If you have questions, contact ${escapeHtml(contact)}.`
+    : 'If you have questions, contact your PPE System administrator.';
+  const content = `
+    ${paragraph(`Hello ${escapeHtml(name)},`)}
+    ${paragraph(invite
+      ? `An account has been created for you on the ${SYSTEM_NAME}. Choose a password to start using it.`
+      : `We received a request to reset the password for your ${SYSTEM_NAME} account.`)}
+    ${createInfoBox(null, [
+      { label: 'Username', value: escapeHtml(username) },
+      { label: 'Link expires', value: formatDate(expiresAt) },
+    ])}
+    ${createActionButton(url, invite ? 'Set your password' : 'Choose a new password')}
+    ${paragraph(`The link works once. ${invite
+      ? 'If it expires, ask your administrator to send a new one.'
+      : 'If you did not ask for this, ignore this email: your password will not change.'}`)}
+    ${paragraph(help)}
+  `;
+
+  return sendEmail({
+    from: DEFAULT_FROM,
+    to,
+    subject: title,
+    html: getEmailTemplate(title, content),
+  }, invite ? 'ACCOUNT_INVITE' : 'PASSWORD_RESET_LINK');
+};
+
 // ==================== PPE REQUEST WORKFLOW EMAILS ====================
 
 const requestRef = (request) => `#${request.requestNumber || request.id}`;
@@ -572,6 +606,7 @@ module.exports = {
   sendUserCredentialsEmail,
   sendPasswordResetRequestToAdmin,
   sendPasswordResetEmail,
+  sendPasswordLinkEmail,
 
   // PPE Request Workflow
   sendRequestSubmittedToHOD,
