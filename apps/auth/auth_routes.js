@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { isMfaEnabled, mfaRequired } = require('../../src/modules/auth/mfa');
 const { User, Role, Employee, Section, Department, JobTitle, CostCenter } = require('../../models');
 const { generateAccessToken, generateRefreshToken, verifyToken, passwordVersion, matchesPasswordVersion } = require('../../helpers/jwt_helpers');
 const { authenticate } = require('../../middlewares/auth_middleware');
@@ -65,6 +66,14 @@ router.post('/login', loginValidation, validate, async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials'
+      });
+    }
+
+    // The classic sign-in has no second step, so accounts that need one use the v2 sign-in
+    if ((await isMfaEnabled(user.id)) || (await mfaRequired())) {
+      return res.status(403).json({
+        success: false,
+        message: 'This account uses two-factor sign-in. Sign in at /v2/login.'
       });
     }
 

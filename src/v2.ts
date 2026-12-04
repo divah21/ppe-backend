@@ -10,6 +10,7 @@ import { logger } from './core/logger';
 import { ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
+import { ensureMfaTables } from './modules/auth/mfa';
 
 // Cross-site requests never reach this router: the app-level CORS allowlist rejects any
 // Origin it does not know (403), and the session cookies are SameSite=Lax.
@@ -59,6 +60,7 @@ export const prepareV2 = async () => {
   await ensureTransferSchema();
   if (configError) return;
   await ensureSessionTable();
+  await ensureMfaTables();
   await ensureIndexes(sequelize);
   await purgeStaleSessions();
 };
