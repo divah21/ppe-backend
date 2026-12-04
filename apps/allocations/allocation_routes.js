@@ -985,7 +985,6 @@ router.post(
               await sendLowStockAlert(
                 lowStockItems.map(item => ({
                   name: escapeHtml(item.size ? `${item.itemName} (${item.size})` : item.itemName),
-                  itemCode: '',
                   currentStock: item.currentStock,
                   minStockLevel: item.reorderLevel
                 })),
@@ -1085,11 +1084,11 @@ router.post(
 
         // Send to employee
         try {
+          const recipient = toEmailRecipient(request.targetEmployee || request.employee);
           if (pending.length === 0) {
-            await sendPPEReadyForCollection(request, toEmailRecipient(request.targetEmployee || request.employee), allocatedItems);
+            await sendPPEReadyForCollection(request, recipient, allocatedItems);
           } else {
-            const recipient = toEmailRecipient(request.targetEmployee || request.employee || { firstName: 'Visitor', lastName: '' });
-            await sendPartiallyFulfilledEmail(request.targetEmployee?.email || request.employee?.email, request, recipient, allocatedItems, pendingLines);
+            await sendPartiallyFulfilledEmail(recipient.email, request, recipient, allocatedItems, pendingLines);
           }
         } catch (empEmailErr) {
           console.error('Error sending allocation email to employee:', empEmailErr);
@@ -1105,8 +1104,8 @@ router.post(
               if (sectionReps && sectionReps.length > 0) {
                 const recipients = sectionReps.map(u => u.employee?.email || u.email).filter(Boolean);
                 if (recipients.length > 0) {
-                  const employee = request.targetEmployee || request.employee || { firstName: 'a visitor', lastName: '' };
-                  await sendRequestProcessedEmail(recipients, request, { ...toEmailRecipient(employee), worksNumber: escapeHtml(employee.worksNumber || 'N/A') }, allocatedItems, pendingLines);
+                  const employee = request.targetEmployee || request.employee;
+                  await sendRequestProcessedEmail(recipients, request, { ...toEmailRecipient(employee), worksNumber: escapeHtml(employee?.worksNumber || 'N/A') }, allocatedItems, pendingLines);
                 }
               }
             }

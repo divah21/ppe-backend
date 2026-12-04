@@ -161,13 +161,14 @@ const escapeHtml = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-/** Name fields escaped for a template; the address is left as is for the To header. */
+/**
+ * Name fields escaped for a template; the address is left as is for the To header. A request
+ * with no employee (a visitor) gets a placeholder name instead of failing the send.
+ */
 const toEmailRecipient = (person) =>
-  person && {
-    firstName: escapeHtml(person.firstName),
-    lastName: escapeHtml(person.lastName),
-    email: person.email
-  };
+  person
+    ? { firstName: escapeHtml(person.firstName), lastName: escapeHtml(person.lastName), email: person.email }
+    : { firstName: 'Visitor', lastName: '', email: null };
 
 /**
  * Format date for display
@@ -187,6 +188,8 @@ const formatDate = (date) => {
  * Send email with error handling and logging. A missing text part is derived from the HTML.
  */
 const sendEmail = async (mailOptions, emailType) => {
+  // Visitors and staff without an address are normal; skip instead of logging a transport error.
+  if (!mailOptions.to || mailOptions.to.length === 0) return { success: false, error: 'No recipient' };
   const options = mailOptions.text || !mailOptions.html ? mailOptions : { ...mailOptions, text: htmlToText(mailOptions.html) };
   try {
     const result = await transporter.sendMail(options);

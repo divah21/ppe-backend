@@ -603,7 +603,7 @@ router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', '
               }))
             };
             const employeeForEmail = {
-              ...toEmailRecipient(target || { firstName: 'Visitor', lastName: '' }),
+              ...toEmailRecipient(target),
               worksNumber: escapeHtml(target?.worksNumber || 'N/A'),
               section: escapeHtml(section?.name || 'N/A'),
               department: escapeHtml(section?.department?.name || 'N/A')
@@ -1123,12 +1123,12 @@ router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), auditLo
       const allocatedItems = fullAllocations.map(a => ({ ppeName: escapeHtml(a.ppeItem?.name || a.ppeItemId), quantity: a.quantity, size: escapeHtml(a.size || 'Standard') }));
       const pending = pendingItems || [];
 
+      const recipient = toEmailRecipient(request.targetEmployee || request.employee);
       if (pending.length === 0) {
-        await sendPPEReadyForCollection(request, toEmailRecipient(request.targetEmployee || request.employee), allocatedItems);
+        await sendPPEReadyForCollection(request, recipient, allocatedItems);
       } else {
         const pendingLines = pending.map(p => ({ ppeName: escapeHtml(p.name), quantity: p.requested, size: escapeHtml(p.size || 'N/A') }));
-        const recipient = toEmailRecipient(request.targetEmployee || request.employee || { firstName: 'Visitor', lastName: '' });
-        await sendPartiallyFulfilledEmail(request.targetEmployee?.email || request.employee?.email, request, recipient, allocatedItems, pendingLines);
+        await sendPartiallyFulfilledEmail(recipient.email, request, recipient, allocatedItems, pendingLines);
       }
     } catch (emailErr) {
       console.error('Error sending fulfillment emails from requests controller:', emailErr);
