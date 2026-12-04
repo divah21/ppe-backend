@@ -8,6 +8,7 @@ const { body, param } = require('express-validator');
 const { validate } = require('../../middlewares/validation_middleware');
 const { Op } = require('sequelize');
 const { sendUserCredentialsEmail, sendPasswordResetEmail } = require('../../helpers/email_helper');
+const { revokePasswordTokens } = require('../../src/core/password-tokens');
 
 // Helper to include employee with full details
 const employeeInclude = {
@@ -726,6 +727,8 @@ router.put(
         passwordHash: newPassword, // Will be hashed by hook
         mustChangePassword: true // Temporary - user must set their own on next login
       });
+      // Emailed set-password links must not outlive a password set another way
+      await revokePasswordTokens(user.id);
 
       res.json({
         success: true,
