@@ -1,6 +1,7 @@
 import { Op, col, fn, type Transaction, type WhereOptions } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
 import { inTransaction, models, type Row } from '../../core/db';
+import { localDay } from '../../core/dates';
 import { AppError, conflict, fieldError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { allowedActions, canDo, employeeScope, scopedEmployee, sectionInclude, type FailureAction } from './policy';
@@ -375,7 +376,7 @@ export const replaceFailure = (auth: AuthContext, id: string, input: ReplaceInpu
         await old.update(
           {
             status: 'replaced',
-            notes: `${old.notes ? `${old.notes}\n` : ''}Replaced on ${now.toISOString().slice(0, 10)} due to ${row.failureType} (${tag})`,
+            notes: `${old.notes ? `${old.notes}\n` : ''}Replaced on ${localDay(now)} due to ${row.failureType} (${tag})`,
           },
           { transaction: t }
         );
@@ -446,7 +447,7 @@ export const allocationOptions = async (auth: AuthContext, employeeId: string) =
   });
   return rows.map((r) => ({
     id: r.id as string,
-    name: `${r.ppeItem?.name ?? 'PPE item'}${r.size ? `, size ${r.size}` : ''} (issued ${iso(r.issueDate)?.slice(0, 10)})`,
+    name: `${r.ppeItem?.name ?? 'PPE item'}${r.size ? `, size ${r.size}` : ''} (issued ${localDay(r.issueDate as Date)})`,
     ppeItemId: r.ppeItemId as string,
   }));
 };
