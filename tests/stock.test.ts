@@ -167,6 +167,21 @@ describe('POST /api/v2/stock', () => {
     expect(logs).toBe(2);
   });
 
+  it('tops up the unisex line when gender is left as any, including a legacy blank line', async () => {
+    const body = { ppeItemId: boots.id, size: '10', color: `${fx.tag}-any`, quantity: 3, unitPriceUSD: 40 };
+    const unisex = await write(stores, 'post', '/api/v2/stock').send({ ...body, gender: 'unisex' });
+    expect(unisex.status).toBe(201);
+    fx.track('Stock', unisex.body.data.stock.id);
+
+    const any = await write(stores, 'post', '/api/v2/stock').send({ ...body, gender: null });
+    expect(any.status).toBe(200);
+    expect(any.body.data).toMatchObject({ merged: true, stock: { id: unisex.body.data.stock.id, quantity: 6, gender: 'unisex' } });
+
+    const legacy = await fx.make('Stock', { ppeItemId: boots.id, size: '10', color: `${fx.tag}-old`, gender: null, quantity: 2, unitPriceUSD: 40, location: 'Main Store' });
+    const topped = await write(stores, 'post', '/api/v2/stock').send({ ...body, color: `${fx.tag}-old`, gender: 'unisex' });
+    expect(topped.body.data).toMatchObject({ merged: true, stock: { id: legacy.id, quantity: 5 } });
+  });
+
   it('validates the size against the item and required fields', async () => {
     const badSize = await write(stores, 'post', '/api/v2/stock').send({ ppeItemId: boots.id, size: '99', quantity: 1, unitPriceUSD: 1 });
     expect(badSize.status).toBe(422);

@@ -230,6 +230,10 @@ const assertExpected = (expected: number | undefined, current: number) => {
   }
 };
 
+/** Matches a variant's gender; unisex also finds lines saved before blank meant unisex. */
+export const genderMatch = (gender: string | null): WhereOptions =>
+  gender === 'unisex' || gender === null ? { [Op.or]: [{ gender: 'unisex' }, { gender: null }] } : { gender };
+
 const lockStock = (id: string, t: Transaction) =>
   models.Stock.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
 
@@ -248,20 +252,16 @@ export const createStock = async (input: StockCreateInput) => {
     const sized = await validateRequestedSize(item, input.size);
     if (!sized.valid) throw fieldError('size', sized.message ?? 'Choose a valid size');
 
-    const variant = {
-      ppeItemId: input.ppeItemId,
-      size: input.size,
-      color: input.color,
-      gender: input.gender,
-      location: input.location,
-    };
+    const place = { ppeItemId: input.ppeItemId, size: input.size, color: input.color, location: input.location };
+    const variant = { ...place, gender: input.gender };
+    const match = { ...place, ...genderMatch(input.gender) };
     // Prefer the line already holding this batch: topping up another line of the same variant
     // with that batch number would collide with the unique (variant, batch) index.
     const findLine = (where: WhereOptions) =>
       models.Stock.findOne({ where, order: [['createdAt', 'ASC']], transaction: t, lock: t.LOCK.UPDATE });
     const existing =
-      (input.batchNumber ? await findLine({ ...variant, batchNumber: input.batchNumber }) : null) ??
-      (await findLine(variant));
+      (input.batchNumber ? await findLine({ ...match, batchNumber: input.batchNumber }) : null) ??
+      (await findLine(match));
     assertExpected(input.expectedQuantity, existing ? Number(existing.quantity) : 0);
 
     if (!existing) {
@@ -391,7 +391,7 @@ export const updateStock = async (id: string, input: StockUpdateInput) => {
         ppeItemId: row.ppeItemId,
         size: input.size,
         color: input.color,
-        gender: input.gender,
+        ...genderMatch(input.gender),
         location: input.location,
         batchNumber: input.batchNumber,
       },
