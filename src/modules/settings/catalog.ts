@@ -1,4 +1,5 @@
 import { z, type ZodTypeAny } from 'zod';
+import { IDLE_TIMEOUT_MINUTES } from '../../core/idle-timeout';
 
 /*
  * Every setting an admin may change, with its type, default and validation. Defaults are what the
@@ -154,7 +155,17 @@ export const CATALOG: readonly SettingCategory[] = [
     label: 'Security',
     description: 'Password rules, lockout and auditing.',
     settings: [
-      int('sessionTimeout', { label: 'Session timeout', description: 'Idle time before signing out' }, 30, 5, 1440, 'minutes'),
+      int(
+        'sessionTimeout',
+        {
+          label: 'Sign out after inactivity',
+          description: 'Time without use before people are signed out, after a one-minute countdown',
+        },
+        IDLE_TIMEOUT_MINUTES.default,
+        IDLE_TIMEOUT_MINUTES.min,
+        IDLE_TIMEOUT_MINUTES.max,
+        'minutes'
+      ),
       int('passwordMinLength', { label: 'Minimum password length', description: 'Characters required' }, 8, 8, 128, 'characters'),
       bool('requireUppercase', { label: 'Require an uppercase letter', description: 'Passwords need A–Z' }, true),
       bool('requireNumber', { label: 'Require a number', description: 'Passwords need 0–9' }, true),
