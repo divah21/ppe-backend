@@ -1,11 +1,12 @@
-import { randomInt } from 'node:crypto';
 import { Op, col, fn, literal, where as sqlWhere, type Includeable, type Order, type Transaction, type WhereOptions } from 'sequelize';
 import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
+import { openLinkSql } from '../../core/password-tokens';
 import { revokeUserSessions } from '../../core/sessions';
 import { roleLabel } from '../roles/service';
+import { unusablePassword } from './access';
 import type { CreateUserInput, UpdateUserInput, UserListQuery } from './schemas';
 
 const DEPARTMENT_SCOPED = new Set<string>([ROLES.HOD, ROLES.DEPARTMENT_REP]);
@@ -37,6 +38,21 @@ const userIncludes = (roleName?: string): Includeable[] => [
   { model: models.Section, as: 'managedSection', attributes: ['id', 'name'] },
 ];
 
+/** An open invite marks an account whose holder has not set a password yet. */
+const linkStatus = (expiresAt: unknown) => {
+  if (!expiresAt) return null;
+  const at = new Date(expiresAt as string | Date);
+  return { expiresAt: at, expired: at.getTime() <= Date.now() };
+};
+
+const userAttributes = () => ({
+  exclude: ['passwordHash'],
+  include: [
+    [literal(openLinkSql('"User"."id"', 'invite')), 'inviteExpiresAt'],
+    [literal(openLinkSql('"User"."id"', 'reset')), 'resetExpiresAt'],
+  ] as [ReturnType<typeof literal>, string][],
+});
+
 const ref = (row: Row | null | undefined) => (row ? { id: row.id as string, name: row.name as string } : null);
 
 export const toUser = (row: Row) => {
@@ -54,6 +70,9 @@ export const toUser = (row: Row) => {
     mustChangePassword: !!row.mustChangePassword,
     lastLogin: (row.lastLogin as Date | null) ?? null,
     createdAt: row.createdAt as Date,
+    invite: linkStatus(row.get?.('inviteExpiresAt')),
+    /** An emailed reset link not used yet; the account has no usable password meanwhile */
+    resetLink: linkStatus(row.get?.('resetExpiresAt')),
     employee: employee
       ? {
           id: employee.id as string,
@@ -69,15 +88,6 @@ export const toUser = (row: Row) => {
 };
 
 export type UserDto = ReturnType<typeof toUser>;
-
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-
-/** 12 random characters in groups of four, always mixing letters and digits. */
-export const temporaryPassword = (): string => {
-  const chars = Array.from({ length: 12 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
-  if (!/[0-9]/.test(chars) || !/[A-Za-z]/.test(chars)) return temporaryPassword();
-  return chars.match(/.{4}/g)!.join('-');
-};
 
 const sortOrder = (q: UserListQuery): Order => {
   const dir = q.sort ? q.order.toUpperCase() : 'ASC';
@@ -116,7 +126,7 @@ export const listUsers = async (q: UserListQuery) => {
 
   const { rows, count } = await models.User.findAndCountAll({
     where: { [Op.and]: where },
-    attributes: { exclude: ['passwordHash'] },
+    attributes: userAttributes(),
     include: userIncludes(q.role),
     order: sortOrder(q),
     distinct: true,
@@ -128,7 +138,7 @@ export const listUsers = async (q: UserListQuery) => {
 
 export const getUser = async (id: string, transaction?: Transaction) => {
   const row = await models.User.findByPk(id, {
-    attributes: { exclude: ['passwordHash'] },
+    attributes: userAttributes(),
     include: userIncludes(),
     transaction,
   });
@@ -253,9 +263,9 @@ const assertUsernameFree = async (username: string, t: Transaction, exceptId?: s
   if (taken) throw conflict('This username is already taken');
 };
 
-export const createUser = async (input: CreateUserInput) => {
-  const password = temporaryPassword();
-  const user = await inTransaction(async (t) => {
+/** Creates the account with no usable password; the caller then sends a link or issues a temporary one. */
+export const createUser = (input: CreateUserInput) =>
+  inTransaction(async (t) => {
     const employee = await models.Employee.findByPk(input.employeeId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!employee || !employee.isActive) throw invalid('employeeId', 'Choose an active employee');
     if (await models.User.findOne({ where: { employeeId: employee.id }, attributes: ['id'], transaction: t })) {
@@ -268,7 +278,7 @@ export const createUser = async (input: CreateUserInput) => {
     const row = await models.User.create(
       {
         username: input.username,
-        passwordHash: password,
+        passwordHash: unusablePassword(),
         employeeId: employee.id,
         roleId: role.id,
         departmentId,
@@ -280,8 +290,6 @@ export const createUser = async (input: CreateUserInput) => {
     );
     return getUser(row.id, t);
   });
-  return { ...user, temporaryPassword: password };
-};
 
 export const updateUser = async (auth: AuthContext, id: string, input: UpdateUserInput) => {
   const { deactivated } = await inTransaction(async (t) => {
@@ -315,15 +323,9 @@ export const updateUser = async (auth: AuthContext, id: string, input: UpdateUse
   return getUser(id);
 };
 
-export const resetPassword = async (auth: AuthContext, id: string) => {
+/** Checks a reset is allowed and reports whether the account is still waiting on its invite. */
+export const resetTarget = async (auth: AuthContext, id: string) => {
   if (id === auth.userId) throw conflict('Use Change password to change your own password');
-  const password = temporaryPassword();
-  const username = await inTransaction(async (t) => {
-    const row = await models.User.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
-    if (!row) throw notFound('User');
-    await row.update({ passwordHash: password, mustChangePassword: true }, { transaction: t });
-    return row.username as string;
-  });
-  await revokeUserSessions(id);
-  return { id, username, mustChangePassword: true, temporaryPassword: password };
+  const user = await getUser(id);
+  return { user, invited: !!user.invite };
 };
