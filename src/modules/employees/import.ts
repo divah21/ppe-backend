@@ -173,6 +173,7 @@ const plan = async (rawRows: Array<Record<string, unknown>>, t?: Transaction) =>
       email: row.email,
       phoneNumber: row.phoneNumber,
       dateJoined: row.dateJoined,
+      dateOfBirth: row.dateOfBirth,
     };
     for (const [k, v] of Object.entries(optional)) if (v !== undefined) values[k] = v;
     // v1 rule: a terminated contract makes the employee inactive. An import never reactivates

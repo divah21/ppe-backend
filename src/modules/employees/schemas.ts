@@ -127,6 +127,7 @@ export const importRow = z.object({
   email: cell(255).pipe(z.string().toLowerCase().email('Enter a valid email address').optional()),
   phoneNumber: cell(20).refine((v) => v === undefined || PHONE.test(v), 'Use digits, spaces, +, - and brackets only'),
   dateJoined: cell(10).pipe(z.string().date('Use a YYYY-MM-DD date').optional()),
+  dateOfBirth: cell(10).pipe(z.string().date('Use a YYYY-MM-DD date').optional()),
 });
 
 export type ImportRow = z.infer<typeof importRow>;

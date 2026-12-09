@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { localDay } from '../src/core/dates';
 import { models } from '../src/core/db';
 import { prepareV2 } from '../src/v2';
 import { employeeWorld, type EmployeeWorld } from './employees.fixtures';
@@ -70,6 +71,7 @@ describe('POST /employees/import', () => {
           costCentre: `${fx.tag}-cc`,
           email: 'Someone@Example.com',
           dateJoined: '2023-05-04',
+          dateOfBirth: '1990-02-28',
         }),
         row(11, { jobTitle: `${fx.tag}-fitter`, worksNumber: NUMERIC }),
         row(12, { jobTitle: 'Unknown title', contractType: 'terminated' }),
@@ -90,6 +92,7 @@ describe('POST /employees/import', () => {
       email: 'someone@example.com',
       isActive: true,
     });
+    expect(localDay(byNumber[`${fx.tag}-imp-10`]!.dateOfBirth as Date)).toBe('1990-02-28');
     expect(byNumber[`${fx.tag}-imp-12`]).toMatchObject({ isActive: false, jobTitle: 'Unknown title', jobTitleId: null });
     const numeric = await models.Employee.findOne({ where: { worksNumber: String(NUMERIC) } });
     expect(numeric?.jobTitleId).toBe(w.jobTitle.id);
