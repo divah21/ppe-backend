@@ -5,7 +5,8 @@ import { PASSWORD, app, createFixtures } from './helpers';
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const transporter = require('../helpers/mailer_transport.js');
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
-const { escapeHtml } = require('../helpers/email_helper');
+const mail = require('../helpers/email_helper');
+const { escapeHtml } = mail;
 
 const fx = createFixtures();
 afterAll(() => fx.cleanup());
@@ -37,5 +38,59 @@ describe('v1 notification emails', () => {
     expect(html).not.toContain('<a href="https://evil.test">');
     expect(html).toContain('&lt;a href=&quot;https://evil.test&quot;&gt;');
     expect(html).toContain('&lt;b&gt;Eve&lt;/b&gt;');
+  });
+});
+
+describe('plain email layout', () => {
+  const ppeRequest = {
+    id: 'abc-123',
+    requestNumber: 'ABC123',
+    createdAt: new Date('2026-12-04T10:00:00Z'),
+    items: [{ name: 'Hard hat', quantity: 1, size: null }],
+  };
+  const employee = { firstName: 'Tendai', lastName: 'Moyo', worksNumber: 'PPM-1', department: 'PROCESSING', section: 'PROCESSING' };
+  const hod = { firstName: 'Rudo', lastName: 'Makoni', email: 'hod@example.test' };
+
+  const captured = async (send: () => Promise<unknown>) => {
+    const sent = vi.spyOn(transporter, 'sendMail').mockResolvedValue({ messageId: 'test' });
+    await send();
+    expect(sent).toHaveBeenCalledTimes(1);
+    return sent.mock.calls[0]![0] as { html: string; text: string; subject: string };
+  };
+
+  it('sends a light, single-column HTML part with no decoration', async () => {
+    const { html, subject } = await captured(() => mail.sendRequestSubmittedToHOD(ppeRequest, employee, hod));
+    expect(html).toContain('max-width: 600px');
+    expect(html).not.toMatch(/gradient|box-shadow|🛡|⚠|🚨|📋/);
+    expect(subject).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it('links to the v2 request page and repeats the link as text', async () => {
+    const { html } = await captured(() => mail.sendRequestApprovedToStores(ppeRequest, employee, hod, ['stores@example.test']));
+    const url = `${mail.FRONTEND_URL}/v2/requests/abc-123`;
+    expect(html.split(`href="${url}"`).length - 1).toBe(2);
+    expect(html).toContain(`>${url}</a>`);
+  });
+
+  it('adds a text/plain part with the same content', async () => {
+    const { text } = await captured(() => mail.sendRequestSubmittedToHOD(ppeRequest, employee, hod));
+    expect(text).toContain('PPE request for approval');
+    expect(text).toContain('Hello Rudo Makoni,');
+    expect(text).toContain('Works number | PPM-1');
+    expect(text).toContain('Hard hat | 1 | N/A');
+    expect(text).toContain(`Review request (${mail.FRONTEND_URL}/v2/requests/abc-123)`);
+    expect(text).not.toMatch(/<[a-z]/i);
+  });
+
+  it('shows a temporary password exactly as set, in both parts', async () => {
+    const { html, text } = await captured(() =>
+      mail.sendPasswordResetEmail({ firstName: 'Ann', lastName: 'Lee', email: 'ann@example.test', username: 'alee' }, 'Pa<ss>&w0rd')
+    );
+    expect(html).toContain('Pa&lt;ss&gt;&amp;w0rd');
+    expect(text).toContain('Temporary password | Pa<ss>&w0rd');
+  });
+
+  it('decodes escaped values in the text part without reintroducing markup', () => {
+    expect(mail.htmlToText('<p>O&#39;Neil &amp; Co &lt;b&gt;</p><p>Next</p>')).toBe("O'Neil & Co <b>\nNext");
   });
 });
