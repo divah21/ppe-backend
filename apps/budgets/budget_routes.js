@@ -1049,7 +1049,8 @@ router.post('/', authenticate, requireRole('admin'), auditLog('CREATE', 'Budget'
       }
 
       // Check if there's enough unallocated budget
-      const unallocated = companyBudget.unallocated;
+      // The buffer is held back, as in v2
+      const unallocated = companyBudget.unallocated - parseFloat(companyBudget.bufferAmount || 0);
       if (allocatedAmount > unallocated) {
         return res.status(400).json({
           success: false,
@@ -1215,7 +1216,7 @@ router.put('/:id', authenticate, requireRole('admin'), auditLog('UPDATE', 'Budge
 
       if (diff > 0) {
         // Increasing allocation - check company budget
-        const unallocated = budget.companyBudget.unallocated;
+        const unallocated = budget.companyBudget.unallocated - parseFloat(budget.companyBudget.bufferAmount || 0);
         if (diff > unallocated) {
           return res.status(400).json({
             success: false,
