@@ -1,5 +1,6 @@
 import { Op, QueryTypes, col, fn, literal, where as sqlWhere, type Includeable, type Order, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
+import { localDay } from '../../core/dates';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
@@ -408,13 +409,11 @@ const lockAllocation = async (auth: AuthContext, id: string, t: Transaction) => 
   return row;
 };
 
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-
 export const returnAllocation = async (auth: AuthContext, id: string, input: ReturnInput) => {
   const restocked = await inTransaction(async (t) => {
     const row = await lockAllocation(auth, id, t);
     // v1 accepted condition and reason but the table has no columns for them, so they were lost; keep them in notes
-    const line = `Returned ${isoDay(new Date())} in ${input.condition} condition${input.reason ? `: ${input.reason}` : ''}`;
+    const line = `Returned ${localDay(new Date())} in ${input.condition} condition${input.reason ? `: ${input.reason}` : ''}`;
     await row.update({ status: 'returned', notes: row.notes ? `${row.notes}\n${line}` : line }, { transaction: t });
 
     if (!RESTOCK_CONDITIONS.has(input.condition)) return 0;
@@ -458,7 +457,8 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
     // Keep the gender (or unisex) and colour of the stock line the old issue came from
     const prev = old.stockId ? await models.Stock.findByPk(old.stockId, { transaction: t }) : null;
     const order: OrderItem[] = [[literal(`quantity >= ${sequelize.escape(quantity)}`), 'DESC']];
-    if (prev?.gender) {
+    // A unisex line, like a blank one, fits anyone, so it does not narrow the renewal
+    if (prev?.gender && prev.gender !== 'unisex') {
       Object.assign(stockWhere, { [Op.or]: [{ gender: [prev.gender, 'unisex'] }, { gender: null }] });
       order.push([literal(`gender IS NOT DISTINCT FROM ${sequelize.escape(prev.gender)}`), 'DESC']);
     }
@@ -498,7 +498,7 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
         status: 'active',
         unitCost,
         totalCost: unitCost === null ? null : Math.round(unitCost * quantity * 100) / 100,
-        notes: `Renewal of allocation issued ${isoDay(new Date(old.issueDate))}`,
+        notes: `Renewal of allocation issued ${localDay(old.issueDate as Date)}`,
       },
       { transaction: t }
     );

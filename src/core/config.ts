@@ -15,6 +15,24 @@ const schema = z.object({
 const parsed = schema.safeParse(process.env);
 
 /**
+ * Encrypts two-factor secrets at rest: 32 random bytes as 64 hex characters or base64. A missing
+ * or malformed key only makes two-factor sign-in unavailable; the rest of v2 keeps serving.
+ */
+function readMfaKey(): Buffer | null {
+  const raw = process.env.MFA_ENCRYPTION_KEY?.trim();
+  if (!raw) {
+    logger.warn('MFA_ENCRYPTION_KEY is not set: two-factor sign-in is unavailable');
+    return null;
+  }
+  const key = /^[0-9a-f]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
+  if (key.length !== 32) {
+    logger.error('MFA_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64): two-factor sign-in is unavailable');
+    return null;
+  }
+  return key;
+}
+
+/**
  * When the environment is unusable, v2 refuses to serve (503) instead of running with a weak
  * secret, while v1 keeps working. deploy.ps1 checks the same rules before deploying.
  */
@@ -33,4 +51,5 @@ export const config = {
   accessTokenTtlSec: env.ACCESS_TOKEN_TTL_MIN * 60,
   sessionTtlMs: env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
   cookieSecure: env.COOKIE_SECURE ?? env.NODE_ENV === 'production',
+  mfaKey: readMfaKey(),
 } as const;

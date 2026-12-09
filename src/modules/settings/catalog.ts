@@ -170,7 +170,15 @@ export const CATALOG: readonly SettingCategory[] = [
       bool('requireUppercase', { label: 'Require an uppercase letter', description: 'Passwords need A–Z' }, true),
       bool('requireNumber', { label: 'Require a number', description: 'Passwords need 0–9' }, true),
       bool('requireSpecialChar', { label: 'Require a symbol', description: 'Passwords need a symbol such as !' }, true),
-      bool('twoFactorAuth', { label: 'Two-factor sign-in', description: 'Require a second step at sign-in' }, false),
+      bool(
+        // Not the old twoFactorAuth key: that one was written by a toggle that did nothing
+        'requireTwoFactor',
+        {
+          label: 'Require two-factor sign-in',
+          description: 'Everyone must use an authenticator app at sign-in. People without one set it up at their next sign-in.',
+        },
+        false
+      ),
       bool('passwordExpiry', { label: 'Password expiry', description: 'Ask people to change passwords regularly' }, true),
       int('passwordExpiryDays', { label: 'Password lifetime', description: 'Days before a password expires' }, 90, 1, 365, 'days'),
       int('maxLoginAttempts', { label: 'Sign-in attempts', description: 'Failed attempts before lockout' }, 5, 1, 20),

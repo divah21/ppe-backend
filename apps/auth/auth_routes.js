@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { secondStepFor } = require('../../src/modules/auth/mfa');
 const { User, Role, Employee, Section, Department, JobTitle, CostCenter } = require('../../models');
 const { generateAccessToken, generateRefreshToken, verifyToken, passwordVersion, matchesPasswordVersion } = require('../../helpers/jwt_helpers');
 const { authenticate } = require('../../middlewares/auth_middleware');
@@ -65,6 +66,14 @@ router.post('/login', loginValidation, validate, async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials'
+      });
+    }
+
+    // The classic sign-in has no second step, so accounts that need one use the v2 sign-in
+    if (await secondStepFor(user.id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'This account uses two-factor sign-in. Sign in at /v2/login.'
       });
     }
 
@@ -152,6 +161,14 @@ router.post('/refresh', async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'User not found or inactive'
+      });
+    }
+
+    // A classic session from before two-factor was turned on or required ends here
+    if (await secondStepFor(user.id)) {
+      return res.status(401).json({
+        success: false,
+        message: 'This account uses two-factor sign-in. Sign in at /v2/login.'
       });
     }
 
@@ -300,20 +317,13 @@ router.post('/request-password-reset', async (req, res, next) => {
       });
 
       const userName = user.employee?.fullName || user.username;
-      const userEmail = user.employee?.email || 'Not specified';
 
-      for (const admin of adminUsers) {
-        const adminEmail = admin.employee?.email || admin.email;
-        if (adminEmail) {
-          await sendPasswordResetRequestToAdmin({
-            adminName: admin.employee?.fullName || admin.username,
-            adminEmail,
-            requestingUserName: userName,
-            requestingUsername: user.username,
-            requestingUserEmail: userEmail,
-            reason: reason || 'User did not provide a reason'
-          });
-        }
+      const adminEmails = [...new Set(adminUsers.map(admin => admin.employee?.email || admin.email).filter(Boolean))];
+      if (adminEmails.length > 0) {
+        await sendPasswordResetRequestToAdmin(
+          { name: userName, username: user.username, email: user.employee?.email, reason },
+          adminEmails
+        );
       }
     }
 

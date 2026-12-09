@@ -22,13 +22,16 @@ const money = z.number().min(0).max(1_000_000_000);
 
 export const GENDERS = ['male', 'female', 'unisex'] as const;
 
+// "Any" and unisex are the same stock; one stored value keeps receipts topping up a single line
+const stockGender = z.enum(GENDERS).nullish().transform((v) => v ?? 'unisex');
+
 export const stockCreateBody = z
   .object({
     ppeItemId: z.string().uuid('Choose a PPE item'),
     quantity: z.number().int('Enter a whole number').min(0, 'Quantity cannot be negative').max(1_000_000),
     size: optionalText(50),
     color: optionalText(50),
-    gender: z.enum(GENDERS).nullish().transform((v) => v ?? null),
+    gender: stockGender,
     location: optionalText(100).transform((v) => v ?? 'Main Store'),
     binLocation: optionalText(50),
     minLevel: level.nullish(),

@@ -6,12 +6,12 @@ import { requestNumber } from './service';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const mail = require('../../../helpers/email_helper') as {
-  FRONTEND_URL: string;
   sendRequestSubmittedToHOD: (request: object, employee: object, hod: object) => Promise<unknown>;
   sendRequestApprovedToStores: (request: object, employee: object, approvedBy: object, storesEmails: string[]) => Promise<unknown>;
   sendPPEReadyForCollection: (request: object, employee: object, allocations: object[]) => Promise<unknown>;
   sendRequestRejectedEmail: (request: object, employee: object, rejectedBy: object, reason: string) => Promise<unknown>;
-  sendTemplatedEmail: (to: string, subject: string, title: string, content: string, actionUrl?: string, actionText?: string) => Promise<unknown>;
+  sendPartiallyFulfilledEmail: (to: string, request: object, employee: object, allocated: object[], pending: object[]) => Promise<unknown>;
+  sendRequestProcessedEmail: (to: string[], request: object, employee: object, allocated: object[], pending: object[]) => Promise<unknown>;
 };
 
 // The v1 templates interpolate values into HTML as-is
@@ -119,11 +119,6 @@ export const notifyRejected = (requestId: string, rejectorId: string, reason: st
     await mail.sendRequestRejectedEmail(requestFor(r), employee, await actorName(rejectorId), esc(reason));
   });
 
-const row = (cells: Array<string | number>) =>
-  `<tr>${cells.map((c) => `<td style="padding:10px;border-bottom:1px solid #E5E7EB;">${c}</td>`).join('')}</tr>`;
-const table = (rows: string[]) =>
-  rows.length ? `<table style="width:100%;border-collapse:collapse;margin:8px 0;">${rows.join('')}</table>` : '<p style="color:#374151;">None</p>';
-
 type Outstanding = Array<{ ppeName: string; quantity: number; size: string | null }>;
 
 /** Stores issued: tell the employee (when they have an email) and their section reps, as v1 does. */
@@ -132,35 +127,16 @@ export const notifyIssued = (requestId: string, issued: IssuedLine[], outstandin
     const r = await loadRequest(requestId);
     if (!r) return;
     const employee = employeeOf(r);
-    const lines = issued.map((i) => ({ ppeName: esc(i.ppeName), quantity: i.quantity, size: esc(i.size ?? 'Standard') }));
-    const allocated = table(lines.map((l) => row([l.ppeName, l.quantity, l.size])));
-    const pending = table(outstanding.map((o) => row([esc(o.ppeName), o.quantity, esc(o.size ?? 'N/A')])));
-    const url = `${mail.FRONTEND_URL}/v2/requests/${r.id}`;
+    const allocated = issued.map((i) => ({ ppeName: esc(i.ppeName), quantity: i.quantity, size: esc(i.size ?? 'Standard') }));
+    const pending = outstanding.map((o) => ({ ppeName: esc(o.ppeName), quantity: o.quantity, size: esc(o.size ?? 'N/A') }));
+    const request = requestFor(r);
 
     // Independent sends: a failed employee mail must not stop the section reps hearing, or the reverse
     await Promise.allSettled([
       (async () => {
         if (!employee.email) return;
-        if (outstanding.length === 0) {
-          await mail.sendPPEReadyForCollection(requestFor(r), employee, lines);
-          return;
-        }
-        const content = `
-      <p style="color:#374151;line-height:1.6;">Hello <strong>${employee.firstName} ${employee.lastName}</strong>,</p>
-      <p style="color:#374151;line-height:1.6;">Your PPE request has been <strong>partially fulfilled</strong>. Some items are ready for collection; the rest are pending until stock is available.</p>
-      <h3 style="margin-top:18px;">Items allocated</h3>
-      ${allocated}
-      <h3 style="margin-top:18px;">Items pending</h3>
-      ${pending}
-      <p style="color:#374151;line-height:1.6;">Allocated items are available at Stores. We will let you know when the rest arrive.</p>`;
-        await mail.sendTemplatedEmail(
-          employee.email,
-          `PPE Partially Fulfilled - #${requestNumber(r.id)}`,
-          'PPE Partially Fulfilled',
-          content,
-          url,
-          'View request'
-        );
+        if (pending.length === 0) await mail.sendPPEReadyForCollection(request, employee, allocated);
+        else await mail.sendPartiallyFulfilledEmail(employee.email, request, employee, allocated, pending);
       })(),
       (async () => {
         const sectionId = r.targetEmployee?.sectionId ?? r.sectionId;
@@ -169,21 +145,7 @@ export const notifyIssued = (requestId: string, issued: IssuedLine[], outstandin
           .map((u) => u.employee?.email as string | undefined)
           .filter((e): e is string => !!e);
         if (emails.length === 0) return;
-        const content = `
-      <p style="color:#374151;line-height:1.6;">Stores have processed the PPE request for <strong>${employee.firstName} ${employee.lastName}</strong> (${employee.worksNumber}).</p>
-      <h3 style="margin-top:18px;">Allocated</h3>
-      ${allocated}
-      <h3 style="margin-top:18px;">Pending</h3>
-      ${pending}
-      <p style="color:#374151;line-height:1.6;">Please advise the employee to collect allocated items from Stores.</p>`;
-        await mail.sendTemplatedEmail(
-          [...new Set(emails)].join(','),
-          `PPE Request Processed - #${requestNumber(r.id)}`,
-          'PPE Request Processed',
-          content,
-          url,
-          'View request'
-        );
+        await mail.sendRequestProcessedEmail([...new Set(emails)], request, employee, allocated, pending);
       })(),
     ]).then((results) => {
       for (const res of results) if (res.status === 'rejected') logger.error({ err: res.reason, label: 'issued' }, 'Request notification failed');

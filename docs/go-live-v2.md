@@ -18,6 +18,7 @@ v2 runs alongside v1: the API serves `/api/v1` (unchanged) and `/api/v2`, and th
    - `ALLOWED_ORIGINS` must contain `https://ppesystem.eurekasystems.biz`.
    - `FRONTEND_URL` must be set to the same address.
    - Optional: `ACCESS_TOKEN_TTL_MIN` (default 15) and `SESSION_TTL_DAYS` (default 7).
+   - `MFA_ENCRYPTION_KEY` (32 random bytes, 64 hex characters) enables two-factor sign-in. Without it the feature stays off. Keep it with the backups: losing it means every two-factor user must be reset.
    - `.env.example` in each repo lists every setting.
 4. **Web `.env`**
    - `NEXT_PUBLIC_API_URL` must be set (`/api/v1` behind nginx) in `.env.local` or `.env.production.local`. It is baked in at build time, and the web deploy script stops without it.

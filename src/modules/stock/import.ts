@@ -4,6 +4,7 @@ import { models, type Row } from '../../core/db';
 import { importTransaction } from '../../core/import';
 import { parseIssueDate } from '../allocations/import';
 import { GENDERS, type StockImportInput } from './schemas';
+import { genderMatch } from './service';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const { validateRequestedSize } = require('../../../middlewares/size_validation') as {
@@ -38,7 +39,7 @@ const rowSchema = z
     size: text(50),
     color: text(50),
     gender: text(20).transform((v, ctx) => {
-      if (!v) return null;
+      if (!v) return 'unisex' as const;
       const g = v.toLowerCase();
       if ((GENDERS as readonly string[]).includes(g)) return g as (typeof GENDERS)[number];
       ctx.addIssue({ code: 'custom', message: 'Gender is MALE, FEMALE or UNISEX' });
@@ -116,7 +117,7 @@ export const importStock = async (input: StockImportInput) => {
         }
         // Same lock as a receipt, so a concurrent "Receive stock" cannot create a duplicate line
         await models.PPEItem.findByPk(item.id, { attributes: ['id'], transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
-        const variant: WhereOptions = { ppeItemId: item.id, size: r.size, color: r.color, gender: r.gender, location: r.location };
+        const variant: WhereOptions = { ppeItemId: item.id, size: r.size, color: r.color, ...genderMatch(r.gender), location: r.location };
         const findLine = (where: WhereOptions) =>
           models.Stock.findOne({ where, order: [['createdAt', 'ASC']], transaction: t, lock: t.LOCK.UPDATE });
         // A batch gets its own line, as receiving does; another line's batch is never overwritten

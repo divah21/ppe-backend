@@ -197,6 +197,30 @@ describe('department budgets', () => {
     expect((await write(hod, 'put', `${BASE}/${mineBudgetId}`).send({ status: 'expired' })).status).toBe(403);
     expect((await write(admin, 'put', `${BASE}/${mineBudgetId}`).send({ allocatedAmount: -1 })).status).toBe(422);
   });
+
+  it('keeps the buffer out of what departments can be allocated', async () => {
+    try {
+      const buffered = await write(admin, 'put', `${BASE}/company/${companyId}`).send({ bufferAmount: 100 });
+      expect(buffered.status).toBe(200);
+      expect(buffered.body.data).toMatchObject({ allocatedToDepartments: 600, unallocated: 400, availableToAllocate: 300 });
+
+      const over = await write(admin, 'put', `${BASE}/${mineBudgetId}`).send({ allocatedAmount: 600.01 });
+      expect(over.status).toBe(409);
+      expect(over.body.error.message).toMatch(/Only 300\.00 .* after the 100\.00 buffer/);
+      expect((await write(admin, 'put', `${BASE}/${mineBudgetId}`).send({ allocatedAmount: 600 })).status).toBe(200);
+
+      const tooBig = await write(admin, 'put', `${BASE}/company/${companyId}`).send({ bufferAmount: 100.01 });
+      expect(tooBig.status).toBe(409);
+      expect(tooBig.body.error.message).toMatch(/the buffer can be at most 100\.00/);
+
+      const overTotal = await write(admin, 'put', `${BASE}/company/${companyId}`).send({ bufferAmount: 1000.01 });
+      expect(overTotal.status).toBe(422);
+      expect(overTotal.body.error.details.fieldErrors.bufferAmount).toBeDefined();
+    } finally {
+      expect((await write(admin, 'put', `${BASE}/${mineBudgetId}`).send({ allocatedAmount: 300 })).status).toBe(200);
+      expect((await write(admin, 'put', `${BASE}/company/${companyId}`).send({ bufferAmount: 0 })).status).toBe(200);
+    }
+  });
 });
 
 describe('summary and suggestions', () => {

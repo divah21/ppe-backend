@@ -31,6 +31,9 @@ if ($vars['JWT_SECRET'].Length -lt 32) { throw 'JWT_SECRET must be at least 32 c
 if (-not $vars['JWT_REFRESH_SECRET'] -or $vars['JWT_REFRESH_SECRET'] -eq $vars['JWT_SECRET']) {
   Write-Warning 'Set JWT_REFRESH_SECRET to its own random value of 32+ characters (changing it signs v1 users out once).'
 }
+if (-not $vars['MFA_ENCRYPTION_KEY']) {
+  Write-Warning 'MFA_ENCRYPTION_KEY is not set, so two-factor sign-in is unavailable.'
+}
 if (-not $vars['JWT_EXPIRE'] -or $vars['JWT_EXPIRE'] -match 'd$') {
   Write-Warning 'Set JWT_EXPIRE=1h so classic (v1) access tokens are short-lived.'
 }
