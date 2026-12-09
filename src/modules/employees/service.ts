@@ -2,6 +2,7 @@ import { Op, literal, type Includeable, type Order, type Transaction, type Where
 import type { z } from 'zod';
 import { ROLES, type AuthContext } from '../../core/auth';
 import { config } from '../../core/config';
+import { localDay } from '../../core/dates';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { conflict, fieldError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
@@ -34,7 +35,7 @@ export const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-const dateOnly = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
+const dateOnly = (v: unknown) => (v ? localDay(v as string) : null);
 
 export const toEmployee = (row: Row, auth: AuthContext) => {
   const section = row.section as Row | null;
