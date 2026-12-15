@@ -4,7 +4,8 @@ import { localDay } from '../../core/dates';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
-import { allowedActions, scopeOf, type Scope } from './policy';
+import { scopeOf, type Scope } from '../../core/scope';
+import { allowedActions } from './policy';
 import {
   RESTOCK_CONDITIONS,
   type AllocationListQuery,
@@ -288,7 +289,7 @@ const renewalWindow = (auth: AuthContext, q: RenewalsQuery) => {
   const filters: string[] = [];
   if (scope.kind === 'department') filters.push('s.department_id = :scopeId');
   if (scope.kind === 'section') filters.push('e."sectionId" = :scopeId');
-  if (scope.kind !== 'all') replacements.scopeId = scope.id;
+  if (scope.kind !== 'mine') replacements.scopeId = scope.id;
   if (q.departmentId) {
     filters.push('s.department_id = :departmentId');
     replacements.departmentId = q.departmentId;

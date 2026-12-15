@@ -1,9 +1,8 @@
 import { Op, Sequelize, literal, type WhereOptions } from 'sequelize';
-import { ROLES, type AuthContext } from '../../core/auth';
-import { sequelize } from '../../core/db';
+import type { AuthContext } from '../../core/auth';
+import { scopeOf } from '../../core/scope';
 
-const NO_MATCH = '00000000-0000-0000-0000-000000000000';
-const WHOLE_MINE = new Set<string>([ROLES.ADMIN, ROLES.SHEQ, ROLES.STORES]);
+export { employeeScope } from '../../core/scope';
 
 /*
  * v1 stored the creator's section/department on a request (an admin's own section, and department is
@@ -19,15 +18,8 @@ export const inDepartment = (departmentId: string): WhereOptions =>
 
 /** Requests the user may see: whole mine, their department, or their section. */
 export const requestScope = (auth: AuthContext): WhereOptions => {
-  if (WHOLE_MINE.has(auth.role)) return {};
-  if (auth.role === ROLES.SECTION_REP) return inSection(auth.sectionId ?? NO_MATCH);
-  return inDepartment(auth.departmentId ?? NO_MATCH);
+  const scope = scopeOf(auth);
+  if (scope.kind === 'mine') return {};
+  return scope.kind === 'section' ? inSection(scope.id) : inDepartment(scope.id);
 };
 
-/** Employees the user may raise or view requests for (Employee model columns are camelCase). */
-export const employeeScope = (auth: AuthContext): WhereOptions => {
-  if (WHOLE_MINE.has(auth.role)) return {};
-  if (auth.role === ROLES.SECTION_REP) return { sectionId: auth.sectionId ?? NO_MATCH };
-  const departmentId = sequelize.escape(auth.departmentId ?? NO_MATCH);
-  return { sectionId: { [Op.in]: literal(`(SELECT s.id FROM sections s WHERE s.department_id = ${departmentId})`) } };
-};

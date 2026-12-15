@@ -1,7 +1,8 @@
 import { QueryTypes } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
 import { sequelize } from '../../core/db';
-import { RENEWAL_SQL, filterSql, scopeOf } from '../dashboard/scope';
+import { filterSql, scopeOf } from '../../core/scope';
+import { RENEWAL_SQL } from '../dashboard/scope';
 import type { FailureAnalyticsQuery } from './schemas';
 import { OPEN_STATUSES } from './service';
 

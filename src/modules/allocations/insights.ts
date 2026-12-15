@@ -3,7 +3,7 @@ import type { AuthContext } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { likeTerm, pageWindow } from '../../core/http';
 import { PRICE_CTE, allocationCost } from '../budgets/spend';
-import { filterSql, scopeOf } from '../dashboard/scope';
+import { filterSql, scopeOf } from '../../core/scope';
 import { awaitingRenewal, dueSql } from './rules';
 import type { AllocationListQuery, ComplianceQuery, EmployeeSummaryQuery, TemplateQuery } from './schemas';
 

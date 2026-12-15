@@ -4,7 +4,8 @@ import { sequelize } from '../../core/db';
 import { OPEN_STATUSES } from '../failures/service';
 import { listForecast } from '../valuation/forecast';
 import { forecastQuery } from '../valuation/schemas';
-import { REQUEST_DEPARTMENT, REQUEST_SECTION, scopeSql, type Scope } from './scope';
+import { scopeSql, type Scope } from '../../core/scope';
+import { REQUEST_DEPARTMENT, REQUEST_SECTION } from './scope';
 
 const TOP = 5;
 

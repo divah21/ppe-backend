@@ -18,7 +18,8 @@ import {
   recentRequests,
   stockTotals,
 } from './panels';
-import { CLOSED_REQUEST_STATUSES, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION, scopeOf, scopeSql, type Scope } from './scope';
+import { scopeOf, scopeSql, type Scope } from '../../core/scope';
+import { CLOSED_REQUEST_STATUSES, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from './scope';
 
 /** Stock is mine-wide; only roles that manage it see stock levels. */
 const SEES_STOCK = new Set<Role>([ROLES.ADMIN, ROLES.STORES, ROLES.SHEQ]);

@@ -3,7 +3,8 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { badRequest } from '../../core/errors';
 import { likeTerm } from '../../core/http';
-import { COST_SQL, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION, filterSql, scopeOf, scopeSql, type Scope } from '../dashboard/scope';
+import { filterSql, scopeOf, scopeSql, type Scope } from '../../core/scope';
+import { COST_SQL, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from '../dashboard/scope';
 import type {
   AllocationsReportQuery,
   EmployeesReportQuery,

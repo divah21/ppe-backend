@@ -3,7 +3,7 @@ import { models } from '../../core/db';
 import { employeeCosts } from '../budgets/suggested';
 import { effectiveDepartment } from '../budgets/policy';
 import { dashboardSummary } from '../dashboard/service';
-import { scopeOf } from '../dashboard/scope';
+import { scopeOf } from '../../core/scope';
 import { listSpending } from '../valuation/spending';
 import type { OverviewReportQuery, ProjectedCostReportQuery, SpendingReportQuery } from './schemas';
 import { MAX_ROWS, capped, describe, generatedBy } from './service';
