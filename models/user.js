@@ -72,6 +72,12 @@ const User = sequelize.define('User', {
     type: DataTypes.BOOLEAN,
     defaultValue: true
   },
+  aiEnabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'ai_enabled'
+  },
   mustChangePassword: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

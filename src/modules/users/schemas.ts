@@ -41,6 +41,8 @@ export const updateUserBody = z.object({
   username,
   ...access,
   isActive: z.boolean(),
+  /** Left out to keep the current setting */
+  aiEnabled: z.boolean().optional(),
 });
 
 export type CreateUserInput = z.infer<typeof createUserBody>;

@@ -16,6 +16,9 @@ export const ROLES = {
 } as const;
 export type Role = (typeof ROLES)[keyof typeof ROLES];
 
+/** Roles an admin can switch the AI assistant on for */
+export const AI_ROLES: readonly Role[] = [ROLES.ADMIN, ROLES.STORES, ROLES.SHEQ];
+
 export interface AuthContext {
   userId: string;
   sessionId: string;

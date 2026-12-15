@@ -12,6 +12,8 @@ export type ErrorCode =
   | 'CONFLICT'
   | 'INVALID_TRANSITION'
   | 'INSUFFICIENT_STOCK'
+  | 'LIMIT_REACHED'
+  | 'UNAVAILABLE'
   | 'INTERNAL';
 
 const STATUS: Record<ErrorCode, number> = {
@@ -24,6 +26,8 @@ const STATUS: Record<ErrorCode, number> = {
   CONFLICT: 409,
   INVALID_TRANSITION: 409,
   INSUFFICIENT_STOCK: 409,
+  LIMIT_REACHED: 429,
+  UNAVAILABLE: 503,
   INTERNAL: 500,
 };
 
