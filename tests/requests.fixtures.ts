@@ -91,6 +91,9 @@ export const createRequestWorld = async () => {
     // Department stores the tests opened
     const stores = `SELECT id FROM stock_locations WHERE department_id IN (:departments)`;
     const departments = { departments: [a.department.id, b.department.id] };
+    const visitors = `SELECT id FROM visitors WHERE department_id IN (:departments)`;
+    await sequelize.query(`DELETE FROM allocations WHERE visitor_id IN (${visitors})`, { replacements: departments });
+    await sequelize.query(`DELETE FROM visitors WHERE id IN (${visitors})`, { replacements: departments });
     await sequelize.query(`DELETE FROM department_stocks WHERE location_id IN (${stores})`, { replacements: departments });
     await sequelize.query(`DELETE FROM stock_locations WHERE id IN (${stores})`, { replacements: departments });
     await fx.cleanup();

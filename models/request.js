@@ -123,6 +123,11 @@ const Request = sequelize.define('Request', {
     allowNull: false,
     defaultValue: 'INDIVIDUAL'
   },
+  visitorId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'visitor_id'
+  },
   targetLocationId: {
     type: DataTypes.UUID,
     allowNull: true,

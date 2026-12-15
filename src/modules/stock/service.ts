@@ -439,8 +439,8 @@ const SHORT_STATUSES = ['approved', 'partially-fulfilled'];
  * SQL: stock line `st` can fill the size asked for. Any size does when none was asked, and a line
  * with no size fits any request, as on the issue screen.
  */
-export const sizeMatchSql = (size: string) =>
-  `(NULLIF(TRIM(${size}), '') IS NULL OR NULLIF(TRIM(st.size), '') IS NULL OR LOWER(TRIM(st.size)) = LOWER(TRIM(${size})))`;
+export const sizeMatchSql = (size: string, alias = 'st') =>
+  `(NULLIF(TRIM(${size}), '') IS NULL OR NULLIF(TRIM(${alias}.size), '') IS NULL OR LOWER(TRIM(${alias}.size)) = LOWER(TRIM(${size})))`;
 
 export const stockShortfalls = async (q?: string) => {
   const filter = q ? 'AND (p.name ILIKE :q OR p.item_code ILIKE :q)' : '';

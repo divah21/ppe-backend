@@ -155,6 +155,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
           requestId: request.id,
           requestItemId: item.id,
           stockId: stock.id,
+          visitorId: request.visitorId ?? null,
           issuedById: auth.userId,
           quantity,
           size,

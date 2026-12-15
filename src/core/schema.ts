@@ -46,6 +46,10 @@ export const ensureTransferSchema = () =>
           SELECT r.section_id, COALESCE(NEW.department_id, r.department_id) INTO NEW.section_id, NEW.department_id
             FROM requests r WHERE r.id = NEW.request_id;
         END IF;
+        -- A visitor issued straight from a department store counts against the host
+        IF NEW.section_id IS NULL AND NEW.department_id IS NULL AND NEW.visitor_id IS NOT NULL THEN
+          SELECT v.section_id, v.department_id INTO NEW.section_id, NEW.department_id FROM visitors v WHERE v.id = NEW.visitor_id;
+        END IF;
         IF NEW.department_id IS NULL THEN
           SELECT s.department_id INTO NEW.department_id FROM sections s WHERE s.id = NEW.section_id;
         END IF;
@@ -405,3 +409,26 @@ export const ensureDepartmentStores = () =>
       `);
     }
   });
+
+/*
+ * Visitors: who they are and whom they visit, so PPE issued to them is reported apart from
+ * employees and can be marked returned. Their requests and allocations link back to them.
+ */
+export const ensureVisitors = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS visitors (
+      id UUID PRIMARY KEY,
+      name VARCHAR(120) NOT NULL,
+      company VARCHAR(120),
+      id_number VARCHAR(60),
+      department_id UUID REFERENCES departments(id),
+      section_id UUID REFERENCES sections(id),
+      visit_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      created_by_id UUID,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS visitors_department_idx ON visitors (department_id, created_at DESC);
+    ALTER TABLE requests ADD COLUMN IF NOT EXISTS visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL;
+    ALTER TABLE allocations ADD COLUMN IF NOT EXISTS visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS allocations_visitor_idx ON allocations (visitor_id) WHERE visitor_id IS NOT NULL;
+  `);

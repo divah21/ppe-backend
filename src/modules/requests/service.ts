@@ -452,9 +452,16 @@ export const stampStage = (key: StageKey, next: RequestStatus, approverId: strin
   return { status: next, [stage.date]: new Date(), [stage.approver]: approverId, [stage.comment]: comment };
 };
 
-type Placed = { employeeId: string | null; sectionId: string | null; departmentId: string | null };
+type Placed = {
+  employeeId: string | null;
+  sectionId: string | null;
+  departmentId: string | null;
+  visitorId?: string;
+  /** Visitor PPE the department store lacks goes straight to Stores */
+  status?: 'pending' | 'stores-review';
+};
 
-const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Placed, outer?: Transaction) => {
+export const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Placed, outer?: Transaction) => {
   const insert = async (t: Transaction) => {
     const request = await models.Request.create(
       {
@@ -462,7 +469,7 @@ const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Pla
         requestedById: auth.userId,
         comment: input.comment,
         requestType: placed.employeeId ? input.requestType : 'emergency',
-        status: 'pending',
+        status: placed.status ?? 'pending',
         isEmergencyVisitor: !placed.employeeId,
       },
       { transaction: t }

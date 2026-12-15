@@ -56,6 +56,11 @@ const Allocation = sequelize.define('Allocation', {
     allowNull: true,
     comment: 'Replacement frequency in months'
   },
+  visitorId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'visitor_id'
+  },
   // Set when issued from a department store rather than Main Stores
   departmentStockId: {
     type: DataTypes.UUID,
