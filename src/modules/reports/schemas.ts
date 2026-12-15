@@ -12,7 +12,9 @@ const range = { from: day.optional(), to: day.optional() };
 const validRange = <T extends { from?: string; to?: string }>(q: T) => !q.from || !q.to || q.from <= q.to;
 const RANGE_MESSAGE = { message: 'The start date must be on or before the end date', path: ['to'] };
 
-export const ALLOCATION_STATUSES = ['active', 'expired', 'replaced', 'returned'] as const;
+import { ALLOCATION_STATUSES } from '../allocations/schemas';
+
+export { ALLOCATION_STATUSES };
 export const REQUEST_STATUSES = [
   'pending',
   'sheq-review',

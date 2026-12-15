@@ -3,6 +3,11 @@
 
 export const DEFAULT_FREQUENCY_MONTHS = 12;
 
+/** Statuses of PPE the employee still holds and will need renewing. */
+export const HELD_STATUSES = ['active', 'expired'];
+/** Statuses that end an allocation: nothing more is returned, renewed or replaced against it. */
+export const CLOSED_STATUSES = ['replaced', 'returned', 'not-required'];
+
 /**
  * When an allocation is due for renewal: issue date plus the item's replacement frequency, else the
  * allocation's own, else the stored renewal date, else 12 months (v1 list and section-renewals rules).

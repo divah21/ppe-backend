@@ -90,21 +90,30 @@ export const ensureTransferSchema = () =>
  * Lets the settings table hold every category in the v2 catalog. Older installs store the
  * category as a Postgres enum, which needs each new category added once.
  */
-export const ensureSettingCategories = async () => {
-  // Labels of the enum; none when the column is plain text
+/**
+ * Adds labels missing from a Postgres enum type (Sequelize ENUM columns on older installs). Does
+ * nothing when the type does not exist, e.g. the column is plain text.
+ */
+const ensureEnumValues = async (type: string, values: readonly string[]) => {
   const known = await sequelize.query<{ label: string }>(
-    `SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'enum_settings_category'`,
-    { type: QueryTypes.SELECT }
+    `SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = :type`,
+    { type: QueryTypes.SELECT, replacements: { type } }
   );
   if (known.length === 0) return;
   const have = new Set(known.map((k) => k.label));
-  for (const key of CATEGORY_KEYS.filter((k) => !have.has(k))) {
+  for (const value of values.filter((v) => !have.has(v))) {
     try {
       // A plain statement, not a DO block: Postgres before 12 refuses ADD VALUE inside one
-      await sequelize.query(`ALTER TYPE "enum_settings_category" ADD VALUE IF NOT EXISTS ${sequelize.escape(key)}`);
+      await sequelize.query(`ALTER TYPE "${type}" ADD VALUE IF NOT EXISTS ${sequelize.escape(value)}`);
     } catch (err) {
-      // Never stop the API starting: only saving that settings group fails until a DBA adds it
-      logger.warn({ err, category: key }, 'Could not add a settings category; run the ALTER TYPE as the type owner');
+      // Never stop the API starting: only writes of that value fail until a DBA adds it
+      logger.warn({ err, type, value }, 'Could not add an enum value; run the ALTER TYPE as the type owner');
     }
   }
+};
+
+export const ensureEnumLabels = async () => {
+  await ensureEnumValues('enum_settings_category', CATEGORY_KEYS);
+  // Held items a move made unnecessary; kept for history, out of renewals and compliance
+  await ensureEnumValues('enum_allocations_status', ['not-required']);
 };

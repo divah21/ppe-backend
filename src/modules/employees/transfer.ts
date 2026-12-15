@@ -3,8 +3,10 @@ import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { ROLES, type AuthContext } from '../../core/auth';
 import { models, sequelize, type Row } from '../../core/db';
 import { computeEligibility, type Eligibility } from '../matrix/service';
+import { HELD_STATUSES } from '../allocations/rules';
+import { sizeChoices } from '../requests/eligibility';
 import { requestNumber } from '../requests/service';
-import { IN_APPROVAL, OPEN, STAGES, type RequestStatus } from '../requests/workflow';
+import { CREATORS, IN_APPROVAL, OPEN, STAGES, type RequestStatus } from '../requests/workflow';
 
 /*
  * What follows an employee when their section, department or job title changes.
@@ -57,7 +59,7 @@ export const placementOf = (row: Row): Placement => ({
 });
 
 // The cost centre is recorded with a move but does not make one on its own
-const changed = (from: Placement, to: Placement) => from.sectionId !== to.sectionId || from.jobTitleId !== to.jobTitleId;
+export const placementChanged = (from: Placement, to: Placement) => from.sectionId !== to.sectionId || from.jobTitleId !== to.jobTitleId;
 
 export interface TransferSummary {
   sectionChanged: boolean;
@@ -79,7 +81,7 @@ export const recordTransfer = async (
   to: Placement,
   opts: { actorId?: string | null; moveAccounts?: boolean; departments?: KnownDepartments } = {}
 ): Promise<TransferSummary | null> => {
-  if (!changed(from, to)) return null;
+  if (!placementChanged(from, to)) return null;
   const { sectionChanged, departmentChanged, jobTitleChanged, fromDept, toDept } = await describe(from, to, opts.departments, t);
 
   let requestsMoved = 0;
@@ -134,7 +136,43 @@ export const recordTransfer = async (
   return { sectionChanged, departmentChanged, jobTitleChanged, requestsMoved, requestsRestarted, accountsMoved };
 };
 
+/** Moving someone may raise their new role's request only for those who may raise requests at all. */
+export const canRaiseRequests = (auth: AuthContext) => auth.role === ROLES.ADMIN || CREATORS.includes(auth.role);
+
 const itemName = (e: Eligibility['items'][number]) => ({ id: e.ppeItemId, name: e.ppeItem.name });
+
+/** The employee's matrix items as saved in this transaction; empty when no matrix is configured. */
+export const requiredItemIds = async (t: Transaction, employeeId: string) =>
+  ((await computeEligibility(employeeId, { transaction: t }))?.items ?? []).map((i) => i.ppeItemId);
+
+/**
+ * Marks held items the employee's current matrix no longer requires as not-required, so they leave
+ * renewals and compliance; the allocations stay for history. onlyItemIds limits it to items the old
+ * matrix required, so extra items issued outside any matrix are left alone. Call after the new
+ * placement is saved, inside the same transaction.
+ */
+export const retireNotRequired = async (
+  t: Transaction,
+  employeeId: string,
+  opts: { onlyItemIds?: string[]; required?: string[] } = {}
+) => {
+  if (opts.onlyItemIds?.length === 0) return 0;
+  const required = opts.required ?? (await requiredItemIds(t, employeeId));
+  // No matrix configured says nothing about what is no longer needed
+  if (required.length === 0) return 0;
+  const [n] = await models.Allocation.update(
+    { status: 'not-required' },
+    {
+      where: {
+        employeeId,
+        status: HELD_STATUSES,
+        ppeItemId: { [Op.notIn]: required, ...(opts.onlyItemIds && { [Op.in]: opts.onlyItemIds }) },
+      },
+      transaction: t,
+    }
+  );
+  return n;
+};
 
 /** What saving the new placement would change, for the confirmation before a transfer. */
 export const transferPreview = async (auth: AuthContext, employee: Row, to: Placement, known?: KnownDepartments) => {
@@ -156,13 +194,15 @@ export const transferPreview = async (auth: AuthContext, employee: Row, to: Plac
     computeEligibility(employee.id),
     computeEligibility(employee.id, { placement: to }),
     sequelize.query<{ ids: string[] | null }>(
-      `SELECT array_agg(DISTINCT ppe_item_id) AS ids FROM allocations WHERE employee_id = :id AND status IN ('active', 'expired')`,
-      { type: QueryTypes.SELECT, replacements: { id: employee.id } }
+      `SELECT array_agg(DISTINCT ppe_item_id) AS ids FROM allocations WHERE employee_id = :id AND status IN (:held)`,
+      { type: QueryTypes.SELECT, replacements: { id: employee.id, held: HELD_STATUSES } }
     ),
   ]);
   const beforeIds = new Set(before?.items.map((i) => i.ppeItemId));
   const afterIds = new Set(after?.items.map((i) => i.ppeItemId));
   const holding = new Set(held?.ids ?? []);
+  const toIssue = (after?.items ?? []).filter((i) => !holding.has(i.ppeItemId));
+  const choices = await sizeChoices(toIssue.map((i) => i.ppeItemId));
 
   return {
     sectionChanged,
@@ -187,11 +227,16 @@ export const transferPreview = async (auth: AuthContext, employee: Row, to: Plac
       };
     }),
     canMoveAccounts: auth.role === ROLES.ADMIN,
+    canRaiseRequests: canRaiseRequests(auth),
     matrix: {
       configured: (after?.items.length ?? 0) > 0,
       added: (after?.items ?? []).filter((i) => !beforeIds.has(i.ppeItemId)).map(itemName),
       notRequired: (before?.items ?? []).filter((i) => !afterIds.has(i.ppeItemId) && holding.has(i.ppeItemId)).map(itemName),
-      toIssue: (after?.items ?? []).filter((i) => !holding.has(i.ppeItemId)).map(itemName),
+      toIssue: toIssue.map((i) => ({
+        ...itemName(i),
+        quantity: i.quantity,
+        ...(choices.get(i.ppeItemId) ?? { hasSizeVariants: false, sizes: [] }),
+      })),
     },
   };
 };

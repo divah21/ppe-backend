@@ -65,6 +65,14 @@ export const listSettings = async () => {
   return CATALOG.map((c) => toGroup(c, rows));
 };
 
+/** One setting's current value, or its default when none is stored. */
+export const settingValue = async (category: string, key: string): Promise<SettingValue> => {
+  const def = findCategory(category)?.settings.find((d) => d.key === key);
+  if (!def) throw new Error(`Unknown setting ${category}.${key}`);
+  const row = await models.Setting.findOne({ where: { category, key }, attributes: ['value'] });
+  return row ? parseStored(def, (row.value as string | null) ?? null) : def.default;
+};
+
 export const getCategory = async (key: string) => {
   const category = findCategory(key);
   if (!category) throw notFound('Settings group');

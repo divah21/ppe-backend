@@ -423,12 +423,10 @@ const checkItems = async (items: CreateRequestInput['items']) => {
   return { ids, byId };
 };
 
-const insertRequest = (
-  auth: AuthContext,
-  input: CreateRequestInput,
-  placed: { employeeId: string | null; sectionId: string | null; departmentId: string | null }
-) =>
-  inTransaction(async (t) => {
+type Placed = { employeeId: string | null; sectionId: string | null; departmentId: string | null };
+
+const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Placed, outer?: Transaction) => {
+  const insert = async (t: Transaction) => {
     const request = await models.Request.create(
       {
         ...placed,
@@ -451,7 +449,9 @@ const insertRequest = (
       { transaction: t }
     );
     return request.id as string;
-  });
+  };
+  return outer ? insert(outer) : inTransaction(insert);
+};
 
 /** v1 emergency visitor request: no employee, no matrix check, owned by the raising section. */
 const createVisitorRequest = async (auth: AuthContext, input: CreateRequestInput) => {
@@ -498,6 +498,23 @@ export const createRequest = async (auth: AuthContext, input: CreateRequestInput
     sectionId: employee.sectionId,
     departmentId: employee.section?.departmentId ?? null,
   });
+};
+
+export const TRANSFER_REASON = 'Transfer: new role requirements';
+
+/**
+ * Raises a request for items a move newly requires, inside the move's transaction. The caller has
+ * checked the items are in the employee's new matrix; it starts with the new section rep as usual.
+ */
+export const raiseTransferRequest = async (
+  t: Transaction,
+  auth: AuthContext,
+  placed: Placed,
+  lines: Array<{ ppeItemId: string; quantity: number; size: string | null }>
+) => {
+  const items = lines.map((l) => ({ ...l, reason: TRANSFER_REASON }));
+  await checkItems(items);
+  return insertRequest(auth, { requestType: 'new', comment: TRANSFER_REASON, items }, placed, t);
 };
 
 /** Loads the request inside the caller's scope and locks it for the rest of the transaction. */

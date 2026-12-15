@@ -296,6 +296,14 @@ export const CATALOG: readonly SettingCategory[] = [
       idList('allowedAdditionalItemIds', { label: 'Allowed additional items', description: 'PPE items that may be added' }),
       int('maxAdditionalItems', { label: 'Additional items per request', description: 'Most extra lines on one request' }, 5, 0, 50, 'items'),
       bool('requireJustificationForAdditional', { label: 'Require a reason', description: 'Extra items need a justification' }, true),
+      int(
+        'transferGraceDays',
+        { label: 'Grace after a move', description: 'Days before items newly required by a move count as missing' },
+        14,
+        0,
+        90,
+        'days'
+      ),
     ],
   },
 ];

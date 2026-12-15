@@ -29,6 +29,13 @@ const optionalText = (max: number) =>
     .nullable()
     .transform((v) => (v ? v : null));
 
+export const requestItemBody = z.object({
+  ppeItemId: z.string().uuid('Choose a PPE item'),
+  quantity: z.coerce.number().int('Enter a whole number').min(1, 'Enter at least 1').max(100, 'Enter 100 or fewer'),
+  size: optionalText(50),
+  reason: optionalText(500),
+});
+
 export const createRequestBody = z
   .object({
     employeeId: z.string().uuid('Choose an employee').optional(),
@@ -43,14 +50,7 @@ export const createRequestBody = z
     requestType: z.enum(REQUEST_TYPES).default('replacement'),
     comment: optionalText(1000),
     items: z
-      .array(
-        z.object({
-          ppeItemId: z.string().uuid('Choose a PPE item'),
-          quantity: z.coerce.number().int('Enter a whole number').min(1, 'Enter at least 1').max(100, 'Enter 100 or fewer'),
-          size: optionalText(50),
-          reason: optionalText(500),
-        })
-      )
+      .array(requestItemBody)
       .min(1, 'Add at least one item')
       .max(50, 'Add 50 items or fewer'),
   })

@@ -4,12 +4,22 @@ import { ROLES, type AuthContext } from '../../core/auth';
 import { config } from '../../core/config';
 import { localDay } from '../../core/dates';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
-import { conflict, fieldError, notFound } from '../../core/errors';
+import { conflict, fieldError, forbidden, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { logger } from '../../core/logger';
 import { allowedActions, employeeScope, sectionScope, sectionWithinScope } from './policy';
 import type { EmployeeInput, EmployeeUpdate, employeeListQuery, employeeOptionsQuery, TransferQuery } from './schemas';
-import { placementOf, recordTransfer, transferHistory, transferPreview, type KnownDepartments } from './transfer';
+import {
+  canRaiseRequests,
+  placementOf,
+  recordTransfer,
+  requiredItemIds,
+  retireNotRequired,
+  transferHistory,
+  transferPreview,
+  type KnownDepartments,
+} from './transfer';
+import { raiseTransferRequest } from '../requests/service';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const { sendEmployeeOnboardedEmail } = require('../../../helpers/email_helper');
@@ -419,20 +429,43 @@ export const createEmployee = async (auth: AuthContext, input: EmployeeInput) =>
   return created;
 };
 
-export const updateEmployee = async (auth: AuthContext, id: string, { moveAccounts, ...input }: EmployeeUpdate) => {
+export const updateEmployee = async (
+  auth: AuthContext,
+  id: string,
+  { moveAccounts, notRequiredItemIds, raiseItems, ...input }: EmployeeUpdate
+) => {
   const transfer = await inTransaction(async (t) => {
     const row = await findInScope(auth, id, t);
     const departments = await checkReferences(auth, input, t, row);
     if (input.worksNumber !== row.worksNumber) await assertWorksNumberFree(input.worksNumber, id, t);
     const from = placementOf(row);
+    if (raiseItems.length > 0 && !canRaiseRequests(auth)) throw forbidden('Only a section rep or an admin can raise PPE requests');
+    // Only items the old role required can be marked as no longer needed
+    const before = notRequiredItemIds.length > 0 ? await requiredItemIds(t, id) : [];
     // A picked job title replaces the legacy free-text one
     await row.update({ ...input, ...(input.jobTitleId ? { jobTitle: null } : {}) }, { transaction: t });
     // Only an admin manages user accounts
-    return recordTransfer(t, id, from, placementOf(row), {
+    const summary = await recordTransfer(t, id, from, placementOf(row), {
       actorId: auth.userId,
       moveAccounts: moveAccounts && auth.role === ROLES.ADMIN,
       departments,
     });
+    if (!summary) return null;
+    const required = await requiredItemIds(t, id);
+    const notRequired = await retireNotRequired(t, id, { onlyItemIds: notRequiredItemIds.filter((i) => before.includes(i)), required });
+    let requestId: string | null = null;
+    if (raiseItems.length > 0) {
+      if (raiseItems.some((i) => !required.includes(i.ppeItemId))) {
+        throw fieldError('raiseItems', "Only items in the employee's new PPE matrix can be requested here");
+      }
+      requestId = await raiseTransferRequest(
+        t,
+        auth,
+        { employeeId: id, sectionId: row.sectionId as string, departmentId: departments.get(row.sectionId as string) ?? null },
+        raiseItems
+      );
+    }
+    return { ...summary, notRequired, requestId };
   });
   return { employee: toEmployee(await findInScope(auth, id), auth), transfer };
 };

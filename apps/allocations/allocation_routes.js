@@ -1246,7 +1246,7 @@ router.put(
         });
       }
 
-      if (['replaced', 'returned'].includes(oldAllocation.status)) {
+      if (['replaced', 'returned', 'not-required'].includes(oldAllocation.status)) {
         await transaction.rollback();
         return res.status(400).json({
           success: false,

@@ -438,6 +438,9 @@ export const returnAllocation = async (auth: AuthContext, id: string, input: Ret
 export const renewAllocation = async (auth: AuthContext, id: string, input: RenewInput) => {
   const created = await inTransaction(async (t) => {
     const old = await lockAllocation(auth, id, t);
+    if (old.status === 'not-required') {
+      throw new AppError('INVALID_TRANSITION', 'This item is no longer required for the employee’s role, so it is not renewed');
+    }
     const item = old.ppeItem as Row;
     const quantity = input.quantity ?? Number(old.quantity);
     const size: string | null = input.size ?? old.size ?? null;

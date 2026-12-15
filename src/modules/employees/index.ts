@@ -90,6 +90,7 @@ router.put(
     const { employee, transfer } = await updateEmployee(getAuth(req), parse(uuidParam, req.params).id, input);
     // Replaces the generic UPDATE entry, so it carries the submitted fields too
     if (transfer) await audit(req, 'TRANSFER', 'Employee', employee.id, { ...transfer, changes: input });
+    if (transfer?.requestId) await audit(req, 'REQUEST_CREATED', 'Request', transfer.requestId);
     return ok(res, { ...employee, transfer });
   })
 );
