@@ -7,7 +7,7 @@ import { configError } from './core/config';
 import { errorHandler, notFoundHandler } from './core/errors';
 import { sequelize } from './core/db';
 import { logger } from './core/logger';
-import { ensureEnumLabels, ensureStockLedger, ensureTransferSchema } from './core/schema';
+import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureStockLedger, ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
@@ -61,6 +61,8 @@ export const prepareV2 = async () => {
   await ensureTransferSchema();
   await ensureEnumLabels();
   await ensureStockLedger();
+  await ensureEmployeeLifecycle();
+  await ensureFailureLink();
   // The v1 sign-in reads these too
   await ensureMfaTables();
   if (configError) return;

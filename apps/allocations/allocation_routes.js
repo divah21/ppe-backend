@@ -11,6 +11,7 @@ const { sendBudgetThresholdWarning, sendLowStockAlert, sendPPEReadyForCollection
 const { buildAllocationExcel, buildAllocationPdf } = require('../../helpers/allocation_report_helper');
 const { deductStock, restoreStock } = require('../../helpers/stock_helper');
 const { refuseOwnRequest } = require('../../middlewares/own_request_middleware');
+const { refuseInactiveEmployee } = require('../../middlewares/employee_status_middleware');
 
 /**
  * @route   GET /api/v1/allocations/summaries
@@ -718,6 +719,7 @@ router.post(
   authenticate,
   requireRole('stores', 'admin'),
   refuseOwnRequest,
+  refuseInactiveEmployee('request'),
   auditLog('CREATE', 'Allocation'),
   async (req, res, next) => {
     const transaction = await db.sequelize.transaction();
@@ -1227,6 +1229,7 @@ router.put(
   '/:id/renew',
   authenticate,
   requireRole('stores', 'admin'),
+  refuseInactiveEmployee('allocation'),
   auditLog('CREATE', 'Allocation'),
   async (req, res, next) => {
     const transaction = await db.sequelize.transaction();
@@ -1248,7 +1251,7 @@ router.put(
         });
       }
 
-      if (['replaced', 'returned', 'not-required'].includes(oldAllocation.status)) {
+      if (['replaced', 'returned', 'not-required', 'closed-on-exit'].includes(oldAllocation.status)) {
         await transaction.rollback();
         return res.status(400).json({
           success: false,

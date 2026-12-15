@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { listQuery } from '../../core/http';
+import { isoDate, listQuery } from '../../core/http';
 import { requestItemBody } from '../requests/schemas';
+import { EXIT_REASONS } from './lifecycle';
 
 export const EMPLOYEE_SORTS = ['name', 'worksNumber', 'section', 'dateJoined', 'createdAt'] as const;
 
@@ -8,7 +9,7 @@ export const employeeListQuery = listQuery(EMPLOYEE_SORTS, {
   departmentId: z.string().uuid().optional(),
   sectionId: z.string().uuid().optional(),
   jobTitleId: z.string().uuid().optional(),
-  status: z.enum(['active', 'inactive']).optional(),
+  status: z.enum(['active', 'inactive', 'suspended', 'exited']).optional(),
   jobType: z.string().trim().max(100).optional(),
 });
 
@@ -136,3 +137,11 @@ export const importRow = z.object({
 });
 
 export type ImportRow = z.infer<typeof importRow>;
+
+export const exitBody = z.object({
+  date: isoDate,
+  reason: z.enum(EXIT_REASONS),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const transcriptQuery = z.object({ format: z.enum(['json', 'xlsx', 'pdf']).default('json') });

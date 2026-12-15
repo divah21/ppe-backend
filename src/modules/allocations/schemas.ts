@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { isoDate } from '../../core/http';
 import { listQuery } from '../../core/http';
 
-export const ALLOCATION_STATUSES = ['active', 'expired', 'replaced', 'returned', 'not-required'] as const;
+export const ALLOCATION_STATUSES = ['active', 'expired', 'replaced', 'returned', 'not-required', 'closed-on-exit'] as const;
 export const RETURN_CONDITIONS = ['good', 'fair', 'poor', 'damaged', 'lost'] as const;
 /** Returned in one of these conditions, the item goes back on the shelf (v1 rule) */
 export const RESTOCK_CONDITIONS: ReadonlySet<string> = new Set(['good', 'fair']);

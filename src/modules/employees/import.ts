@@ -5,6 +5,7 @@ import { logger } from '../../core/logger';
 import { importRow, type ImportRow } from './schemas';
 import { localToday, onboardEmployees } from './service';
 import { placementChanged, placementOf, recordTransfer, requiredItemIds, retireNotRequired } from './transfer';
+import { closeOnExit } from './lifecycle';
 
 export interface ImportIssue {
   /** 0-based position in the submitted rows */
@@ -248,7 +249,12 @@ export const importEmployees = async (
     const updates = planned.filter((p) => p.existing);
     const created = creates.length
       ? await models.Employee.bulkCreate(
-          creates.map((p) => ({ dateJoined: localToday(), isActive: true, ...p.values })),
+          creates.map((p) => ({
+            dateJoined: localToday(),
+            isActive: true,
+            ...p.values,
+            ...(p.values.isActive === false ? { employmentStatus: 'EXITED', exitDate: localToday(), exitReason: 'contract-ended' } : {}),
+          })),
           { transaction: t }
         )
       : [];
@@ -260,6 +266,7 @@ export const importEmployees = async (
       });
     }
     let itemsNotRequired = 0;
+    let exited = 0;
     for (const p of updates) {
       const row = p.existing!;
       const from = placementOf(row);
@@ -267,10 +274,18 @@ export const importEmployees = async (
       // HR's file is the authority on the new role, so what the old role needed and the new one does not
       // leaves renewals at once
       const before = moving ? await requiredItemIds(t, row.id) : [];
+      const leaving = p.values.isActive === false && row.employmentStatus !== 'EXITED';
       await row.update(p.values, { transaction: t });
+      if (leaving) {
+        const exit = { date: localToday(), reason: 'contract-ended' as const, note: 'Marked TERMINATED in the HR import' };
+        await closeOnExit(t, row.id, exit, actorId);
+        // Per employee, so the exit shows in their transcript
+        await models.AuditLog.create({ action: 'EMPLOYEE_EXIT', entityType: 'Employee', entityId: row.id, userId: actorId, meta: exit }, { transaction: t });
+        exited += 1;
+      }
       const moved = await recordTransfer(t, row.id, from, placementOf(row), { actorId, departments: sectionDepartment });
       if (moved) itemsNotRequired += await retireNotRequired(t, row.id, { onlyItemIds: before });
     }
-    return { dryRun: false, valid: true, total: rows.length, ...counts(planned), itemsNotRequired, skipped, errors: [] as ImportIssue[], warnings };
+    return { dryRun: false, valid: true, total: rows.length, ...counts(planned), itemsNotRequired, exited, skipped, errors: [] as ImportIssue[], warnings };
   });
 };

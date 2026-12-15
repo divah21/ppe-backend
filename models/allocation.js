@@ -44,7 +44,7 @@ const Allocation = sequelize.define('Allocation', {
     defaultValue: 'replacement'
   },
   status: {
-    type: DataTypes.ENUM('active', 'expired', 'replaced', 'returned', 'not-required'),
+    type: DataTypes.ENUM('active', 'expired', 'replaced', 'returned', 'not-required', 'closed-on-exit'),
     defaultValue: 'active'
   },
   notes: {
@@ -55,6 +55,12 @@ const Allocation = sequelize.define('Allocation', {
     type: DataTypes.INTEGER,
     allowNull: true,
     comment: 'Replacement frequency in months'
+  },
+  failureReportId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'failure_report_id',
+    comment: 'The failure report this allocation replaced'
   },
   requestItemId: {
     type: DataTypes.UUID,
