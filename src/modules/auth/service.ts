@@ -1,9 +1,12 @@
 import bcrypt from 'bcryptjs';
+import { features } from '../../core/features';
 import type { Row } from '../../core/db';
 import { models } from '../../core/db';
 
-/** The signed-in user as the v2 frontend sees it. */
-export const toMe = (user: Row) => {
+/** The signed-in user as the v2 frontend sees it, with the site's feature switches. */
+export const toMe = async (user: Row) => ({ ...meOf(user), features: await features() });
+
+const meOf = (user: Row) => {
   const employee = user.employee;
   const section = employee?.section;
   return {
@@ -30,7 +33,7 @@ export const toMe = (user: Row) => {
   };
 };
 
-export type Me = ReturnType<typeof toMe>;
+export type Me = Awaited<ReturnType<typeof toMe>>;
 
 /** Returns the user only when the password matches; no hint about which part was wrong. */
 // Unknown usernames still pay for a bcrypt compare, so response time does not reveal which accounts exist

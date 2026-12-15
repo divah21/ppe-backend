@@ -5,6 +5,7 @@ import { audit } from '../../core/audit';
 import { config } from '../../core/config';
 import { inTransaction, models, type Row } from '../../core/db';
 import { fieldError, notFound } from '../../core/errors';
+import { invalidateFeatures } from '../../core/features';
 import { logger } from '../../core/logger';
 import { isMfaEnabled, mfaAvailable, mfaRequired, revokeSessionsWithoutMfa } from '../auth/mfa';
 import { CATALOG, categoryBody, findCategory, storedTypeOf, type SettingDef, type SettingValue } from './catalog';
@@ -138,6 +139,7 @@ export const updateCategory = async (req: Request, key: string, body: unknown, u
   });
 
   if (changed.length > 0) {
+    if (key === 'features') invalidateFeatures();
     await audit(req, 'SETTINGS_UPDATE', 'Settings', null, { category: key, updatedKeys: changed });
     if (key === 'database') await applyBackupSchedule();
     // Password-only sessions end now, so nobody keeps working without the second step

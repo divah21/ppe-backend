@@ -1,4 +1,5 @@
 import { z, type ZodTypeAny } from 'zod';
+import { FEATURES } from '../../core/features';
 import { IDLE_TIMEOUT_MINUTES } from '../../core/idle-timeout';
 
 /*
@@ -275,6 +276,14 @@ export const CATALOG: readonly SettingCategory[] = [
       int('maxPPERequestItems', { label: 'Items per request', description: 'Most PPE lines on one request' }, 10, 1, 100, 'items'),
       bool('requireManagerApproval', { label: 'Manager approval', description: 'Requests need a manager to approve' }, true),
       bool('allowSelfRegistration', { label: 'Self registration', description: 'People can create their own accounts' }, false),
+    ],
+  },
+  {
+    key: 'features',
+    label: 'Features',
+    description: 'Switch features on for this site. Everything here starts off, so the site works as before until you turn a feature on.',
+    settings: [
+      ...Object.entries(FEATURES).map(([key, meta]) => bool(key, meta, false)),
     ],
   },
   {

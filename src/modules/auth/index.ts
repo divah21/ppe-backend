@@ -222,7 +222,7 @@ router.post(
 router.get(
   '/me',
   authenticate,
-  route(async (req, res) => ok(res, toMe(getAuth(req).user)))
+  route(async (req, res) => ok(res, await toMe(getAuth(req).user)))
 );
 
 /**
@@ -264,7 +264,7 @@ router.post(
     await user.update({ passwordHash: newPassword, mustChangePassword: false });
     // Other devices must sign in again with the new password
     await revokeUserSessions(auth.userId, auth.sessionId);
-    return ok(res, toMe((await loadUser(auth.userId))!));
+    return ok(res, await toMe((await loadUser(auth.userId))!));
   })
 );
 
