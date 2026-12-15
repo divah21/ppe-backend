@@ -1,13 +1,14 @@
 import { Op } from 'sequelize';
 import { ROLES, type AuthContext } from '../../core/auth';
 import { inTransaction, models, type Row } from '../../core/db';
+import { likeTerm } from '../../core/http';
 import { AppError, conflict, forbidden, notFound } from '../../core/errors';
 import { requestScope } from './policy';
-import type { FulfilInput } from './schemas';
+import type { BackOrderInput, FulfilInput } from './schemas';
 import { STATUS_LABEL, lockRequest, requestNumber, type Transition } from './service';
 import { FULFILLABLE, FULFILLERS, OWN_REFUSAL, isOwnRequest, type RequestStatus } from './workflow';
-
 import { assertEmployable } from '../employees/lifecycle';
+import { listAlternatives } from '../ppe-items/alternatives';
 import { deductStock } from '../stock/ledger';
 
 const invalid = (message: string) => new AppError('VALIDATION_FAILED', message, { fieldErrors: { items: [message] } });
@@ -91,8 +92,8 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
       }
       const stock = stockById.get(line.stockId);
       const swapped = !!stock && stock.ppeItemId !== item.ppeItemId;
-      if (!stock || (swapped && !line.substitute)) {
-        throw invalid(`Choose a stock line of ${item.ppeItem?.name ?? 'the requested item'}`);
+      if (!stock || (swapped && !line.substitutionReason)) {
+        throw invalid(`Choose a stock line of ${item.ppeItem?.name ?? 'the requested item'}, or give a reason for issuing another item`);
       }
       // What is actually handed over: the requested item, or the substitute stores chose
       const issuedItem = swapped ? known.get(stock.ppeItemId) : item.ppeItem;
@@ -121,8 +122,18 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
       const months = issuedItem?.replacementFrequency ? parseInt(issuedItem.replacementFrequency, 10) : null;
       const cost = (parseFloat(stock.unitPriceUSD) || 0) * quantity;
       const size: string | null = stock.size || item.size || null;
-      const sizeNote = item.size && stock.size && stock.size !== item.size ? `; size override: ${item.size} → ${stock.size}` : '';
+      const resized = !!item.size && !!stock.size && !sameSize(stock.size, item.size);
+      const sizeNote = resized ? `; size override: ${item.size} → ${stock.size}` : '';
       const swapNote = swapped ? `; issued ${issuedItem?.name} in place of ${item.ppeItem?.name ?? 'the requested item'}` : '';
+      // What was asked for is kept beside what was issued, for the substitutions report
+      const substitution =
+        swapped || resized
+          ? {
+              substitutionReason: line.substitutionReason ?? (swapped ? 'item-unavailable' : 'size-unavailable'),
+              requestedPpeItemId: item.ppeItemId,
+              requestedSize: item.size ?? null,
+            }
+          : {};
       await models.Allocation.create(
         {
           employeeId: request.employeeId,
@@ -139,6 +150,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
           status: 'active',
           totalCost: cost,
           notes: `Allocated from request #${requestNumber(request.id)}${sizeNote}${swapNote}`,
+          ...substitution,
         },
         { transaction: t }
       );
@@ -153,7 +165,10 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
 
     for (const [itemId, qty] of issuedByItem) {
       const item = itemById.get(itemId)!;
-      await item.update({ approvedQuantity: Number(item.approvedQuantity ?? 0) + qty }, { transaction: t });
+      const approvedQuantity = Number(item.approvedQuantity ?? 0) + qty;
+      // Nothing left to wait for once the line is fully issued
+      const done = approvedQuantity >= Number(item.quantity);
+      await item.update({ approvedQuantity, ...(done ? { backOrdered: false, backOrderNote: null } : {}) }, { transaction: t });
     }
 
     const stillOpen = items.filter((i) => (outstanding.get(i.id) ?? 0) > 0);
@@ -228,12 +243,45 @@ const spendBudget = async (request: Row, amount: number, t: Parameters<typeof lo
 };
 
 // Employee.gender is MALE/FEMALE/OTHER; stock variants are male/female/unisex
+const sameSize = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
 const stockGender = (g: unknown) => {
   const v = typeof g === 'string' ? g.toLowerCase() : null;
   return v === 'male' || v === 'female' ? v : null;
 };
 
-/** Stock lines stores can issue from, per outstanding item (matching size and gender first). */
+const toStockLine = (s: Row, size: string | null, gender: string | null) => ({
+  stockId: s.id as string,
+  size: (s.size as string | null) ?? null,
+  color: (s.color as string | null) ?? null,
+  location: [s.location, s.binLocation].filter(Boolean).join(' / ') || null,
+  quantity: Number(s.quantity),
+  unitPriceUSD: s.unitPriceUSD === null ? null : Number(s.unitPriceUSD),
+  gender: (s.gender as string | null) ?? null,
+  matchesSize: !size || !s.size || sameSize(s.size, size),
+  matchesGender: !gender || !stockGender(s.gender) || stockGender(s.gender) === gender,
+});
+type StockLine = ReturnType<typeof toStockLine>;
+
+const bestFirst = (a: StockLine, b: StockLine) =>
+  Number(b.matchesSize && b.matchesGender) - Number(a.matchesSize && a.matchesGender) ||
+  Number(b.matchesSize) - Number(a.matchesSize) ||
+  b.quantity - a.quantity;
+
+/**
+ * exact: lines in the requested size cover what is owed; other-size: the item is in stock in
+ * other sizes; alternative: only a configured alternative is in stock; none: nothing to offer.
+ */
+const availabilityOf = (owed: number, lines: StockLine[], alternatives: Array<{ stock: StockLine[] }>) => {
+  if (owed <= 0) return 'issued' as const;
+  const exact = lines.filter((l) => l.matchesSize).reduce((n, l) => n + l.quantity, 0);
+  if (exact >= owed) return 'exact' as const;
+  if (lines.length) return 'other-size' as const;
+  if (alternatives.some((a) => a.stock.length)) return 'alternative' as const;
+  return 'none' as const;
+};
+
+/** Stock lines stores can issue from, per outstanding item (matching size and gender first), and the alternatives to offer. */
 export const stockOptions = async (auth: AuthContext, id: string) => {
   const request = await models.Request.findOne({
     where: { [Op.and]: [requestScope(auth), { id }] },
@@ -249,50 +297,71 @@ export const stockOptions = async (auth: AuthContext, id: string) => {
     include: [{ model: models.PPEItem, as: 'ppeItem', attributes: ['id', 'name'] }],
     order: [['createdAt', 'ASC']],
   });
+  const requested = [...new Set(items.map((i) => i.ppeItemId as string))];
+  const alternatives = await listAlternatives(requested);
+  const altIds = [...new Set([...alternatives.values()].flat().map((a) => a.ppeItemId))];
   const stocks = items.length
     ? await models.Stock.findAll({
-        where: { ppeItemId: [...new Set(items.map((i) => i.ppeItemId))], quantity: { [Op.gt]: 0 } },
+        where: { ppeItemId: [...new Set([...requested, ...altIds])], quantity: { [Op.gt]: 0 } },
         order: [['quantity', 'DESC']],
       })
     : [];
+  const linesFor = (ppeItemId: string, size: string | null) =>
+    stocks
+      .filter((s) => s.ppeItemId === ppeItemId)
+      .map((s) => toStockLine(s, size, gender))
+      .sort(bestFirst);
 
   return items.map((i) => {
     const size = (i.size as string | null) ?? null;
-    const lines = stocks
-      .filter((s) => s.ppeItemId === i.ppeItemId)
-      .map((s) => ({
-        stockId: s.id as string,
-        size: (s.size as string | null) ?? null,
-        color: (s.color as string | null) ?? null,
-        location: [s.location, s.binLocation].filter(Boolean).join(' / ') || null,
-        quantity: Number(s.quantity),
-        unitPriceUSD: s.unitPriceUSD === null ? null : Number(s.unitPriceUSD),
-        gender: (s.gender as string | null) ?? null,
-        matchesSize: !size || !s.size || String(s.size).toLowerCase() === size.toLowerCase(),
-        matchesGender: !gender || !stockGender(s.gender) || stockGender(s.gender) === gender,
-      }))
-      .sort(
-        (a, b) =>
-          Number(b.matchesSize && b.matchesGender) - Number(a.matchesSize && a.matchesGender) ||
-          Number(b.matchesSize) - Number(a.matchesSize) ||
-          b.quantity - a.quantity
-      );
+    const outstanding = Math.max(0, Number(i.quantity) - Number(i.approvedQuantity ?? 0));
+    const lines = linesFor(i.ppeItemId, size);
+    const alts = (alternatives.get(i.ppeItemId) ?? []).map((a) => ({
+      ppeItemId: a.ppeItemId,
+      name: a.name,
+      note: a.note,
+      stock: linesFor(a.ppeItemId, size),
+    }));
     return {
       requestItemId: i.id as string,
       ppeItemName: (i.ppeItem?.name as string | undefined) ?? 'PPE item',
       size,
       issued: Number(i.approvedQuantity ?? 0),
-      outstanding: Math.max(0, Number(i.quantity) - Number(i.approvedQuantity ?? 0)),
+      outstanding,
+      availability: availabilityOf(outstanding, lines, alts),
+      backOrdered: !!i.backOrdered,
+      backOrderNote: (i.backOrderNote as string | null) ?? null,
       stock: lines,
+      alternatives: alts,
     };
   });
 };
+
+/** Stores marks owed lines as waiting for stock, or clears the mark. */
+export const setBackOrders = (auth: AuthContext, id: string, input: BackOrderInput) =>
+  inTransaction(async (t) => {
+    const request = await lockRequest(auth, id, t);
+    if (!FULFILLABLE.includes(request.status as RequestStatus)) {
+      throw new AppError('INVALID_TRANSITION', 'Only approved requests waiting to be issued can be back-ordered');
+    }
+    const items = await models.RequestItem.findAll({ where: { requestId: id }, transaction: t });
+    const byId = new Map(items.map((i) => [i.id as string, i]));
+    const changed: Array<{ requestItemId: string; backOrdered: boolean }> = [];
+    for (const line of input.items) {
+      const item = byId.get(line.requestItemId);
+      if (!item) throw invalid('One of the items is not on this request');
+      if (line.backOrdered && Number(item.approvedQuantity ?? 0) >= Number(item.quantity)) throw invalid('This item has already been issued in full');
+      await item.update({ backOrdered: line.backOrdered, backOrderNote: line.backOrdered ? line.note : null }, { transaction: t });
+      changed.push({ requestItemId: item.id as string, backOrdered: line.backOrdered });
+    }
+    return { requestId: id, employeeId: (request.employeeId as string | null) ?? null, changed };
+  });
 
 /** Stock of other PPE items stores can issue in place of a requested one that is out of stock. */
 export const substituteOptions = async (auth: AuthContext, id: string, q: string) => {
   const request = await models.Request.findOne({ where: { [Op.and]: [requestScope(auth), { id }] }, attributes: ['id'] });
   if (!request) throw notFound('Request');
-  const term = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const term = likeTerm(q);
   const stocks = await models.Stock.findAll({
     where: { quantity: { [Op.gt]: 0 } },
     include: [

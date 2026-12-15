@@ -435,6 +435,13 @@ export const checkTopup = async ({ items }: BulkTopupInput) => {
 const SHORT_STATUSES = ['approved', 'partially-fulfilled'];
 
 /** What approved requests still need against stock on hand, per item and size (v1 "out of stock" reorder list). */
+/**
+ * SQL: stock line `st` can fill the size asked for. Any size does when none was asked, and a line
+ * with no size fits any request, as on the issue screen.
+ */
+export const sizeMatchSql = (size: string) =>
+  `(NULLIF(TRIM(${size}), '') IS NULL OR NULLIF(TRIM(st.size), '') IS NULL OR LOWER(TRIM(st.size)) = LOWER(TRIM(${size})))`;
+
 export const stockShortfalls = async (q?: string) => {
   const filter = q ? 'AND (p.name ILIKE :q OR p.item_code ILIKE :q)' : '';
   const replacements = { statuses: SHORT_STATUSES, q: q ? likeTerm(q) : undefined };
@@ -447,22 +454,24 @@ export const stockShortfalls = async (q?: string) => {
       size: string | null;
       needed: string;
       requests: string;
+      back_ordered: string;
       in_stock: string;
     }>(
       `WITH need AS (
          SELECT ri.ppe_item_id, NULLIF(TRIM(ri.size), '') AS size,
                 SUM(GREATEST(ri.quantity - COALESCE(ri.approved_quantity, 0), 0)) AS needed,
-                COUNT(DISTINCT r.id) AS requests
+                COUNT(DISTINCT r.id) AS requests,
+                COUNT(DISTINCT r.id) FILTER (WHERE ri.back_ordered) AS back_ordered
          FROM request_items ri JOIN requests r ON r.id = ri.request_id
          WHERE r.status::text IN (:statuses)
          GROUP BY 1, 2
        )
-       SELECT n.ppe_item_id, p.name, p.item_code, p.category, n.size, n.needed, n.requests, s.in_stock
+       SELECT n.ppe_item_id, p.name, p.item_code, p.category, n.size, n.needed, n.requests, n.back_ordered, s.in_stock
        FROM need n
        JOIN ppe_items p ON p.id = n.ppe_item_id
        CROSS JOIN LATERAL (
          SELECT COALESCE(SUM(st.quantity), 0) AS in_stock FROM stocks st
-         WHERE st.ppe_item_id = n.ppe_item_id AND (n.size IS NULL OR LOWER(COALESCE(st.size, '')) = LOWER(n.size))
+         WHERE st.ppe_item_id = n.ppe_item_id AND ${sizeMatchSql('n.size')}
        ) s
        WHERE n.needed > s.in_stock ${filter}
        ORDER BY n.needed - s.in_stock DESC, p.name`,
@@ -473,8 +482,7 @@ export const stockShortfalls = async (q?: string) => {
        FROM requests r JOIN request_items ri ON ri.request_id = r.id JOIN ppe_items p ON p.id = ri.ppe_item_id
        WHERE r.status::text IN (:statuses) AND ri.quantity > COALESCE(ri.approved_quantity, 0) ${filter}
          AND COALESCE((SELECT SUM(st.quantity) FROM stocks st
-                       WHERE st.ppe_item_id = ri.ppe_item_id
-                         AND (NULLIF(TRIM(ri.size), '') IS NULL OR LOWER(COALESCE(st.size, '')) = LOWER(TRIM(ri.size)))), 0)
+                       WHERE st.ppe_item_id = ri.ppe_item_id AND ${sizeMatchSql('ri.size')}), 0)
              < ri.quantity - COALESCE(ri.approved_quantity, 0)`,
       { replacements, type: QueryTypes.SELECT }
     ),
@@ -494,6 +502,7 @@ export const stockShortfalls = async (q?: string) => {
         inStock,
         shortBy: needed - inStock,
         requests: Number(r.requests),
+        backOrdered: Number(r.back_ordered),
       };
     }),
   };

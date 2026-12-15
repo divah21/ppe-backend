@@ -131,7 +131,7 @@ export const ppeCategories = async (auth: AuthContext) => {
   return rows.map((r) => ({ name: r.category as string, count: Number(r.get('count')) }));
 };
 
-const findVisible = async (auth: AuthContext, id: string) => {
+export const findVisible = async (auth: AuthContext, id: string) => {
   const row = await models.PPEItem.findOne({ where: { [Op.and]: [visibility(auth), { id }] }, attributes: attributes(auth) });
   if (!row) throw notFound('PPE item');
   return row;

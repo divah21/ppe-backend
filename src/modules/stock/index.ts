@@ -9,7 +9,8 @@ import { streamWorkbook } from '../reports/xlsx';
 import { movementSheet } from './movement-sheet';
 import { importStock } from './import';
 import { listLocations, listMovements, stockMovements } from './movements';
-import { adjustBody, bulkTopupBody, movementListQuery, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody } from './schemas';
+import { adjustBody, bulkTopupBody, movementListQuery, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody, substitutionQuery } from './schemas';
+import { substitutionSummary } from './substitutions';
 import {
   adjustStock,
   bulkTopup,
@@ -62,6 +63,12 @@ router.get(
     await audit(req, 'REPORT_EXPORT', 'Report', null, { report: 'stock-movements', filters: q, rows: rows.length });
     await streamWorkbook(res, `stock-movements_${localDay(new Date())}.xlsx`, generatedBy(getAuth(req)), [movementSheet(rows, count)]);
   })
+);
+
+router.get(
+  '/substitutions',
+  canRead,
+  route(async (req, res) => ok(res, await substitutionSummary(parse(substitutionQuery, req.query))))
 );
 
 router.post(

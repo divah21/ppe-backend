@@ -56,6 +56,22 @@ const Allocation = sequelize.define('Allocation', {
     allowNull: true,
     comment: 'Replacement frequency in months'
   },
+  // Set when Stores issued another item or size than the one requested
+  substitutionReason: {
+    type: DataTypes.STRING(30),
+    allowNull: true,
+    field: 'substitution_reason'
+  },
+  requestedPpeItemId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'requested_ppe_item_id'
+  },
+  requestedSize: {
+    type: DataTypes.STRING(50),
+    allowNull: true,
+    field: 'requested_size'
+  },
   failureReportId: {
     type: DataTypes.UUID,
     allowNull: true,

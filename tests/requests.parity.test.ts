@@ -119,7 +119,7 @@ describe('substitution', () => {
     const line = { requestItemId: r.itemId, stockId: w.stock.gloves.id, quantity: 1 };
     expect((await write(w.agents.stores, 'post', `${URL}/${r.id}/fulfil`).send({ items: [line] })).status).toBe(422);
 
-    const res = await write(w.agents.stores, 'post', `${URL}/${r.id}/fulfil`).send({ items: [{ ...line, substitute: true }] });
+    const res = await write(w.agents.stores, 'post', `${URL}/${r.id}/fulfil`).send({ items: [{ ...line, substitutionReason: 'item-unavailable' }] });
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe('fulfilled');
     expect(res.body.data.items[0]).toMatchObject({ issuedQuantity: 1, outstanding: 0 });
@@ -137,7 +137,7 @@ describe('substitution', () => {
     const rows = await models.RequestItem.findAll({ where: { requestId: r.id } });
     const helmet = rows.find((i) => i.ppeItemId === w.ppe.helmet.id)!.id as string;
     const res = await write(w.agents.stores, 'post', `${URL}/${r.id}/fulfil`).send({
-      items: [{ requestItemId: helmet, stockId: w.stock.gloves.id, quantity: 1, substitute: true }],
+      items: [{ requestItemId: helmet, stockId: w.stock.gloves.id, quantity: 1, substitutionReason: 'item-unavailable' }],
     });
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe('partially-fulfilled');
