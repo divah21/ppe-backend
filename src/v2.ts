@@ -8,6 +8,7 @@ import { errorHandler, notFoundHandler } from './core/errors';
 import { sequelize } from './core/db';
 import { logger } from './core/logger';
 import { scheduleAnomalyRules } from './modules/anomalies/engine';
+import { scheduleAlerts } from './modules/notifications/alerts';
 import { ensureFailureContext } from './modules/failures/context';
 import { failInterruptedReports } from './modules/ai/service';
 import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureFailureAnalysis, ensureAnomalies, ensureAi, ensureMcpTokens, ensureStockLedger, ensureTransferSchema } from './core/schema';
@@ -96,5 +97,6 @@ export const startV2Maintenance = () => {
     6 * 60 * 60 * 1000
   ).unref();
   scheduleAnomalyRules();
+  scheduleAlerts();
   failInterruptedReports().catch((err) => logger.error({ err }, 'AI report recovery failed'));
 };

@@ -5,6 +5,8 @@ import { logger } from '../../core/logger';
 import { importRow, type ImportRow } from './schemas';
 import { localToday, onboardEmployees } from './service';
 import { placementChanged, placementOf, recordTransfer, requiredItemIds, retireNotRequired } from './transfer';
+import { ROLES } from '../../core/auth';
+import { inApp, notify, userIdsWithRole } from '../notifications/store';
 import { closeOnExit } from './lifecycle';
 
 export interface ImportIssue {
@@ -238,7 +240,8 @@ export const importEmployees = async (
     return { dryRun: true, valid: errors.length === 0, total: rows.length, ...counts(planned), skipped, errors, warnings };
   }
 
-  return inTransaction(async (t) => {
+  const unreturned = { leavers: 0, items: 0 };
+  const imported = await inTransaction(async (t) => {
     const { errors, warnings, planned, skipped, sectionDepartment } = await run(t);
     if (errors.length > 0) {
       throw new AppError('VALIDATION_FAILED', `${errors.length} problem${errors.length === 1 ? '' : 's'} found. Nothing was imported.`, {
@@ -278,7 +281,11 @@ export const importEmployees = async (
       await row.update(p.values, { transaction: t });
       if (leaving) {
         const exit = { date: localToday(), reason: 'contract-ended' as const, note: 'Marked TERMINATED in the HR import' };
-        await closeOnExit(t, row.id, exit, actorId);
+        const { closedAllocations } = await closeOnExit(t, row.id, exit, actorId);
+        if (closedAllocations > 0) {
+          unreturned.leavers += 1;
+          unreturned.items += closedAllocations;
+        }
         // Per employee, so the exit shows in their transcript
         await models.AuditLog.create({ action: 'EMPLOYEE_EXIT', entityType: 'Employee', entityId: row.id, userId: actorId, meta: exit }, { transaction: t });
         exited += 1;
@@ -288,4 +295,19 @@ export const importEmployees = async (
     }
     return { dryRun: false, valid: true, total: rows.length, ...counts(planned), itemsNotRequired, exited, skipped, errors: [] as ImportIssue[], warnings };
   });
+  if (unreturned.items > 0) inApp(() => noticeImportLeavers(actorId, unreturned));
+  return imported;
 };
+
+/** One notice per import rather than one per leaver. */
+const noticeImportLeavers = async (actorId: string | null, { leavers, items }: { leavers: number; items: number }) =>
+  notify(
+    await userIdsWithRole([ROLES.STORES, ROLES.SHEQ]),
+    {
+      type: 'employee.exited',
+      title: `HR import: ${leavers} ${leavers === 1 ? 'leaver' : 'leavers'} left with ${items} PPE ${items === 1 ? 'item' : 'items'} not returned`,
+      body: 'Their PPE transcripts list the items.',
+      link: '/v2/employees?status=exited',
+    },
+    actorId
+  );

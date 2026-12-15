@@ -535,5 +535,22 @@ export const exitEmployee = async (auth: AuthContext, id: string, input: ExitInp
     if (row.employmentStatus === 'EXITED') throw conflict('This employee has already left');
     return closeOnExit(t, id, input, auth.userId);
   });
-  return { employee: toEmployee(await findInScope(auth, id), auth), ...result };
+  const employee = toEmployee(await findInScope(auth, id), auth);
+  if (result.closedAllocations > 0) inApp(() => noticeUnreturned(auth.userId, employee, result.closedAllocations));
+  return { employee, ...result };
 };
+
+/** PPE still out with someone who left is Stores' and SHEQ's to recover or write off. */
+const noticeUnreturned = async (actorId: string, employee: EmployeeDto, count: number) =>
+  notify(
+    await userIdsWithRole([ROLES.STORES, ROLES.SHEQ]),
+    {
+      type: 'employee.exited',
+      title: `${employee.firstName} ${employee.lastName} left with ${count} PPE ${count === 1 ? 'item' : 'items'} not returned`,
+      body: `${employee.worksNumber}${employee.department?.name ? `, ${employee.department.name}` : ''}. Their PPE transcript lists the items.`,
+      link: `/v2/employees/${employee.id}`,
+      entityType: 'Employee',
+      entityId: employee.id,
+    },
+    actorId
+  );

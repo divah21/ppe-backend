@@ -1,4 +1,5 @@
 import { prematureFailures } from './premature';
+import { noticeFailureReplaced, noticeFailureReported, noticeFailureReviewed } from './notify';
 import { Router } from 'express';
 import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { audit } from '../../core/audit';
@@ -94,6 +95,7 @@ router.post(
   route(async (req, res) => {
     const report = await createFailure(getAuth(req), parse(failureBody, req.body));
     await audit(req, 'FAILURE_REPORTED', 'FailureReport', report.id, { employeeId: report.employee?.id });
+    noticeFailureReported(report.id, getAuth(req).userId);
     return ok(res, report, 201);
   })
 );
@@ -108,6 +110,7 @@ router.post(
     await audit(req, input.decision === 'approve' ? 'FAILURE_APPROVED' : 'FAILURE_REJECTED', 'FailureReport', id, {
       comment: input.comment,
     });
+    noticeFailureReviewed(id, getAuth(req).userId, input.decision === 'approve', input.comment);
     return ok(res, report);
   })
 );
@@ -146,6 +149,7 @@ router.post(
       quantity: input.quantity,
       allocationId: result.allocationId,
     });
+    noticeFailureReplaced(id, getAuth(req).userId);
     return ok(res, result);
   })
 );
