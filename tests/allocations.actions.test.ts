@@ -16,6 +16,8 @@ let unsizedStock: { id: string }, sizedStock: { id: string };
 
 const stockQty = async (id: string) => Number((await models.Stock.findByPk(id))!.quantity);
 const statusOf = async (id: string) => (await models.Allocation.findByPk(id))!.status as string;
+const recent = monthsAgo(1).toLocaleDateString('en-CA');
+const older = monthsAgo(2).toLocaleDateString('en-CA');
 
 beforeAll(async () => {
   await prepareV2();
@@ -230,7 +232,7 @@ describe('POST /api/v2/allocations/import', () => {
         lastName: 'Imported',
         worksNumber: employee.worksNumber,
         ppeItems: [
-          { itemName: unsized.name.toUpperCase(), issueDate: '2025/12/10', quantity: 2 },
+          { itemName: unsized.name.toUpperCase(), issueDate: recent.replaceAll('-', '/'), quantity: 2 },
           { itemName: `${fx.tag} unknown thing`, issueDate: '2025-01-01', quantity: 1 },
           { itemName: unsized.name, issueDate: '01/01/2999', quantity: 1 },
         ],
@@ -239,7 +241,7 @@ describe('POST /api/v2/allocations/import', () => {
         firstName: 'New',
         lastName: `${fx.tag}`,
         worksNumber: `${fx.tag}-new`,
-        ppeItems: [{ itemName: `${fx.tag}-I1`, issueDate: '10/02/2026', quantity: 1 }],
+        ppeItems: [{ itemName: `${fx.tag}-I1`, issueDate: older.split('-').reverse().join('/'), quantity: 1 }],
       },
     ],
     ...extra,
@@ -270,8 +272,8 @@ describe('POST /api/v2/allocations/import', () => {
     await trackImported();
     expect(res.status).toBe(201);
     expect(res.body.data.created).toEqual([
-      expect.objectContaining({ row: 1, quantity: 2, issueDate: '2025-12-10', status: 'active' }),
-      expect.objectContaining({ row: 2, issueDate: '2026-02-10', status: 'active' }),
+      expect.objectContaining({ row: 1, quantity: 2, issueDate: recent, status: 'active' }),
+      expect.objectContaining({ row: 2, issueDate: older, status: 'active' }),
     ]);
 
     const again = await write(stores, 'post', '/api/v2/allocations/import').send(body(false));
