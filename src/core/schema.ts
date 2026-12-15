@@ -477,3 +477,33 @@ export const ensureFailureAnalysis = () =>
       ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS quarantine_reason VARCHAR(500);
   `);
+
+/** Patterns the nightly rules find, and what SHEQ decided about each */
+export const ensureAnomalies = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS anomaly_flags (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      rule VARCHAR(50) NOT NULL,
+      fingerprint VARCHAR(300) NOT NULL UNIQUE,
+      severity VARCHAR(10) NOT NULL,
+      title VARCHAR(300) NOT NULL,
+      detail TEXT,
+      suggested_cause VARCHAR(50),
+      evidence JSONB NOT NULL DEFAULT '{}',
+      employee_id UUID,
+      user_id UUID,
+      ppe_item_id UUID,
+      section_id UUID,
+      department_id UUID,
+      job_title_id UUID,
+      batch_number VARCHAR(100),
+      status VARCHAR(20) NOT NULL DEFAULT 'open',
+      decision VARCHAR(30),
+      decision_note TEXT,
+      decided_by_id UUID,
+      decided_at TIMESTAMPTZ,
+      first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS anomaly_flags_status_idx ON anomaly_flags (status, last_seen_at DESC);
+  `);

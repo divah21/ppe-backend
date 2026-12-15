@@ -7,8 +7,9 @@ import { configError } from './core/config';
 import { errorHandler, notFoundHandler } from './core/errors';
 import { sequelize } from './core/db';
 import { logger } from './core/logger';
+import { scheduleAnomalyRules } from './modules/anomalies/engine';
 import { ensureFailureContext } from './modules/failures/context';
-import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureFailureAnalysis, ensureStockLedger, ensureTransferSchema } from './core/schema';
+import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureFailureAnalysis, ensureAnomalies, ensureStockLedger, ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
@@ -70,6 +71,7 @@ export const prepareV2 = async () => {
   await ensureNotifications();
   await ensureFailureAnalysis();
   await ensureFailureContext();
+  await ensureAnomalies();
   // The v1 sign-in reads these too
   await ensureMfaTables();
   if (configError) return;
@@ -90,4 +92,5 @@ export const startV2Maintenance = () => {
     () => purgeStaleSessions().catch((err) => logger.error({ err }, 'auth session purge failed')),
     6 * 60 * 60 * 1000
   ).unref();
+  scheduleAnomalyRules();
 };

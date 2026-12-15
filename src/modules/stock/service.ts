@@ -510,6 +510,15 @@ export const stockShortfalls = async (q?: string) => {
   };
 };
 
+/** Quarantines every line of one batch of an item; returns how many lines it stopped. */
+export const quarantineBatch = async (ppeItemId: string, batchNumber: string, reason: string, transaction: Transaction) => {
+  const [count] = await models.Stock.update(
+    { quarantined: true, quarantineReason: reason.slice(0, 500) },
+    { where: { ppeItemId, batchNumber, quarantined: false }, transaction },
+  );
+  return count;
+};
+
 /** Stops (or allows again) every issue from a stock line, such as a batch under investigation. */
 export const setQuarantine = (id: string, quarantined: boolean, reason: string | null) =>
   inTransaction(async (t) => {

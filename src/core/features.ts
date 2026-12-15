@@ -27,6 +27,10 @@ export const FEATURES = {
     label: 'In-app notifications',
     description: 'Show a notification bell with requests and alerts for each person',
   },
+  anomalyReview: {
+    label: 'Anomaly review',
+    description: 'Check PPE records every night for unusual patterns, such as batches failing early or PPE issued before it is due, for SHEQ to review',
+  },
   aiAssistant: {
     label: 'AI assistant',
     description: 'Admin, Stores and SHEQ users you choose can ask questions and draft reports with AI, within a monthly budget',

@@ -38,13 +38,13 @@ export const notify = async (userIds: Array<string | null | undefined>, notice: 
   }
 };
 
-/** Active users with a role, optionally narrowed to a section or department. */
-export const userIdsWithRole = async (role: string, where: { sectionId?: string | null; departmentId?: string | null } = {}) => {
+/** Active users with any of these roles, optionally narrowed to a section or department. */
+export const userIdsWithRole = async (role: string | string[], where: { sectionId?: string | null; departmentId?: string | null } = {}) => {
   const scope = Object.fromEntries(Object.entries(where).filter(([, v]) => v !== undefined));
   if (Object.values(scope).some((v) => v === null)) return [];
   const users = await models.User.findAll({
     where: { isActive: true, ...scope },
-    include: [{ model: models.Role, as: 'role', where: { name: role }, attributes: [] }],
+    include: [{ model: models.Role, as: 'role', where: { name: Array.isArray(role) ? { [Op.in]: role } : role }, attributes: [] }],
     attributes: ['id'],
   });
   return users.map((u) => u.id as string);
