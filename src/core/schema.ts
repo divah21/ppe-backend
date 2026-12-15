@@ -432,3 +432,22 @@ export const ensureVisitors = () =>
     ALTER TABLE allocations ADD COLUMN IF NOT EXISTS visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL;
     CREATE INDEX IF NOT EXISTS allocations_visitor_idx ON allocations (visitor_id) WHERE visitor_id IS NOT NULL;
   `);
+
+/* In-app notices: one row per person, kept after reading so the page shows the history. */
+export const ensureNotifications = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(40) NOT NULL,
+      title VARCHAR(200) NOT NULL,
+      body VARCHAR(1000),
+      link VARCHAR(300),
+      entity_type VARCHAR(40),
+      entity_id UUID,
+      read_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
+  `);

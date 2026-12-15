@@ -118,6 +118,11 @@ const Request = sequelize.define('Request', {
     }
   },
   // INDIVIDUAL (one employee or visitor) or DEPARTMENT (stock for a department store)
+  visitorName: {
+    type: DataTypes.STRING(120),
+    allowNull: true,
+    field: 'visitor_name'
+  },
   kind: {
     type: DataTypes.STRING(20),
     allowNull: false,

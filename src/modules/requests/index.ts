@@ -6,7 +6,7 @@ import { defineModule } from '../../core/module';
 import { employeeEligibility, requestCatalogue, searchEmployees } from './eligibility';
 import { fulfilRequest, setBackOrders, stockOptions, substituteOptions } from './fulfil';
 import { fulfilmentQueue } from './queue';
-import { notifyIssued, notifyNextApprovers, notifyRejected } from './notify';
+import { noticeBackOrdered, notifyIssued, notifyNextApprovers, notifyRejected } from './notify';
 import {
   approveBody,
   cancelBody,
@@ -164,7 +164,7 @@ router.post(
     const { id } = parse(uuidParam, req.params);
     const result = await fulfilRequest(auth, id, parse(fulfilBody, req.body));
     await audit(req, 'REQUEST_FULFILLED', 'Request', id, { from: result.from, to: result.to, issued: result.issued });
-    notifyIssued(id, result.issued, result.outstanding);
+    notifyIssued(id, auth.userId, result.issued, result.outstanding);
     return ok(res, await getRequest(auth, id));
   })
 );
@@ -177,6 +177,7 @@ router.post(
     const { id } = parse(uuidParam, req.params);
     const result = await setBackOrders(auth, id, parse(backOrderBody, req.body));
     await audit(req, 'REQUEST_BACK_ORDER', 'Request', id, { changed: result.changed });
+    noticeBackOrdered(id, auth.userId, result.changed.filter((c) => c.newly).map((c) => c.requestItemId));
     return ok(res, await getRequest(auth, id));
   })
 );

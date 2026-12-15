@@ -102,7 +102,6 @@ export const SUMMARY_ATTRIBUTES = {
     [ITEM_COUNT, 'itemCount'],
     [ITEM_QUANTITY, 'totalQuantity'],
     [ESTIMATED_COST, 'estimatedCost'],
-    [Sequelize.literal('"Request"."visitor_name"'), 'visitorName'],
     [Sequelize.literal('"Request"."visitor_company"'), 'visitorCompany'],
   ] as Array<[ReturnType<typeof Sequelize.literal>, string]>,
 };

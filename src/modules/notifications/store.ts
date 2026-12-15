@@ -1,0 +1,70 @@
+import { Op, QueryTypes } from 'sequelize';
+import { isEnabled } from '../../core/features';
+import { models, sequelize } from '../../core/db';
+import { logger } from '../../core/logger';
+
+export type Notice = {
+  type: string;
+  title: string;
+  body?: string | null;
+  link?: string | null;
+  entityType?: string;
+  entityId?: string | null;
+};
+
+/** Writes one notice per person, skipping whoever caused it. Never throws: a notice is not worth failing the action. */
+export const notify = async (userIds: Array<string | null | undefined>, notice: Notice, except?: string | null) => {
+  const ids = [...new Set(userIds.filter((id): id is string => !!id && id !== except))];
+  if (ids.length === 0) return;
+  try {
+    if (!(await isEnabled('inAppNotifications'))) return;
+    await sequelize.query(
+      `INSERT INTO notifications (user_id, type, title, body, link, entity_type, entity_id)
+       SELECT u, :type, :title, :body, :link, :entityType, CAST(:entityId AS uuid) FROM unnest(CAST(ARRAY[:ids] AS uuid[])) AS u`,
+      {
+        replacements: {
+          ids,
+          type: notice.type,
+          title: notice.title.slice(0, 200),
+          body: notice.body?.slice(0, 1000) ?? null,
+          link: notice.link ?? null,
+          entityType: notice.entityType ?? null,
+          entityId: notice.entityId ?? null,
+        },
+      },
+    );
+  } catch (err) {
+    logger.error({ err, type: notice.type }, 'In-app notification failed');
+  }
+};
+
+/** Active users with a role, optionally narrowed to a section or department. */
+export const userIdsWithRole = async (role: string, where: { sectionId?: string | null; departmentId?: string | null } = {}) => {
+  const scope = Object.fromEntries(Object.entries(where).filter(([, v]) => v !== undefined));
+  if (Object.values(scope).some((v) => v === null)) return [];
+  const users = await models.User.findAll({
+    where: { isActive: true, ...scope },
+    include: [{ model: models.Role, as: 'role', where: { name: role }, attributes: [] }],
+    attributes: ['id'],
+  });
+  return users.map((u) => u.id as string);
+};
+
+/** Accounts linked to these employees, so a person who also has a login hears about their own PPE. */
+export const userIdsForEmployees = async (employeeIds: Array<string | null | undefined>) => {
+  const ids = employeeIds.filter((id): id is string => !!id);
+  if (ids.length === 0) return [];
+  const users = await models.User.findAll({
+    where: { employeeId: { [Op.in]: ids }, isActive: true },
+    attributes: ['id'],
+  });
+  return users.map((u) => u.id as string);
+};
+
+export const unreadCount = async (userId: string) => {
+  const [row] = await sequelize.query<{ n: string }>(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = :userId AND read_at IS NULL`, {
+    replacements: { userId },
+    type: QueryTypes.SELECT,
+  });
+  return Number(row?.n ?? 0);
+};
