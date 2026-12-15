@@ -4,7 +4,7 @@ import { AI_ROLES, ROLES, type AuthContext, type Role } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
-import { revokeUserSessions } from '../../core/sessions';
+import { revokeMcpTokens, revokeUserSessions } from '../../core/sessions';
 import { removeMfa } from '../auth/mfa';
 import { roleLabel } from '../roles/service';
 import type { CreateUserInput, UpdateUserInput, UserListQuery } from './schemas';
@@ -295,7 +295,7 @@ export const createUser = async (input: CreateUserInput) => {
 };
 
 export const updateUser = async (auth: AuthContext, id: string, input: UpdateUserInput) => {
-  const { deactivated } = await inTransaction(async (t) => {
+  const { deactivated, lostAi } = await inTransaction(async (t) => {
     const row = await models.User.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!row) throw notFound('User');
     const { role, departmentId, sectionId } = await resolveAccess(input, t, { departmentId: row.departmentId, sectionId: row.sectionId });
@@ -319,14 +319,16 @@ export const updateUser = async (auth: AuthContext, id: string, input: UpdateUse
     const aiEligible = AI_ROLES.includes(role.name as Role);
     if (input.aiEnabled && !aiEligible) throw invalid('aiEnabled', 'Only Admin, Stores and SHEQ users can use the AI assistant');
     // A move to a role without the assistant switches it off
-    const aiEnabled = aiEligible && (input.aiEnabled ?? !!row.aiEnabled);
+    const hadAi = !!row.aiEnabled;
+    const aiEnabled = aiEligible && (input.aiEnabled ?? hadAi);
     await row.update(
       { username: input.username, roleId: role.id, departmentId, sectionId, isActive: input.isActive, aiEnabled },
       { transaction: t }
     );
-    return { deactivated: wasActive && !input.isActive };
+    return { deactivated: wasActive && !input.isActive, lostAi: hadAi && !aiEnabled };
   });
   if (deactivated) await revokeUserSessions(id);
+  else if (lostAi) await revokeMcpTokens(id);
   return getUser(id);
 };
 
