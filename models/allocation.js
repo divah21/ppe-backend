@@ -56,6 +56,12 @@ const Allocation = sequelize.define('Allocation', {
     allowNull: true,
     comment: 'Replacement frequency in months'
   },
+  // Set when issued from a department store rather than Main Stores
+  departmentStockId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'department_stock_id'
+  },
   // Set when Stores issued another item or size than the one requested
   substitutionReason: {
     type: DataTypes.STRING(30),

@@ -52,7 +52,8 @@ export const employeeTranscript = async (auth: AuthContext, id: string) => {
               ${REASON} AS line_reason, fr.failure_type, iu.username AS issued_by,
               -- The last person who approved it before stores issued it
               COALESCE(su.username, hu.username, sru.username) AS approved_by,
-              s.location AS store
+              -- A department store by name; Main Stores by the line's own location label
+              COALESCE(dl.name, s.location) AS store
          FROM allocations a
          JOIN ppe_items p ON p.id = a.ppe_item_id
          LEFT JOIN request_items ri ON ri.id = a.request_item_id
@@ -63,6 +64,8 @@ export const employeeTranscript = async (auth: AuthContext, id: string) => {
          LEFT JOIN users hu ON hu.id = r.hod_approver_id
          LEFT JOIN users sru ON sru.id = r.section_rep_approver_id
          LEFT JOIN stocks s ON s.id = a.stock_id
+         LEFT JOIN department_stocks ds ON ds.id = a.department_stock_id
+         LEFT JOIN stock_locations dl ON dl.id = ds.location_id
         WHERE a.employee_id = :id
         ORDER BY COALESCE(a.issue_date, a.created_at), a.created_at`,
       { replacements: { id }, type: QueryTypes.SELECT }

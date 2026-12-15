@@ -340,3 +340,68 @@ export const ensureFlexibleIssue = async () => {
     `ALTER TABLE request_items ADD COLUMN back_ordered BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN back_order_note VARCHAR(500);`
   );
 };
+
+/*
+ * Department stores: stock a department holds after Stores transfers it, kept apart from the main
+ * `stocks` table so every Main Stores screen and report is unchanged. Its changes go to the same
+ * ledger. A department request (kind DEPARTMENT) names the store it fills; an issue from a
+ * department store links the allocation to the line it came from.
+ */
+export const ensureDepartmentStores = () =>
+  sequelize.transaction(async (t) => {
+    const run = (sql: string) => sequelize.query(sql, { transaction: t });
+    await run(`SET LOCAL lock_timeout = '15s'`);
+    const [state] = await sequelize.query<{ trigger: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                       WHERE c.relname = 'department_stocks' AND t.tgname = 'department_stocks_movement') AS trigger`,
+      { type: QueryTypes.SELECT, transaction: t }
+    );
+    await run(`
+      CREATE TABLE IF NOT EXISTS department_stocks (
+        id UUID PRIMARY KEY,
+        location_id UUID NOT NULL REFERENCES stock_locations(id),
+        ppe_item_id UUID NOT NULL REFERENCES ppe_items(id),
+        size VARCHAR(50),
+        color VARCHAR(50),
+        gender VARCHAR(20),
+        unit_cost NUMERIC(12, 6),
+        quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS department_stocks_variant ON department_stocks
+        (location_id, ppe_item_id, LOWER(COALESCE(size, '')), LOWER(COALESCE(color, '')), LOWER(COALESCE(gender, '')));
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT 'INDIVIDUAL';
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS target_location_id UUID REFERENCES stock_locations(id);
+      ALTER TABLE allocations ADD COLUMN IF NOT EXISTS department_stock_id UUID REFERENCES department_stocks(id) ON DELETE SET NULL;
+      CREATE OR REPLACE FUNCTION ppe_department_stock_movement() RETURNS trigger AS $$
+      DECLARE
+        ctx JSONB := NULLIF(current_setting('ppe.movement', true), '')::jsonb;
+        line department_stocks%ROWTYPE;
+        change INTEGER;
+      BEGIN
+        IF TG_OP = 'DELETE' THEN line := OLD; change := -OLD.quantity;
+        ELSIF TG_OP = 'INSERT' THEN line := NEW; change := NEW.quantity;
+        ELSE line := NEW; change := NEW.quantity - OLD.quantity;
+        END IF;
+        IF COALESCE(change, 0) = 0 THEN RETURN NULL; END IF;
+        INSERT INTO stock_movements
+          (stock_id, ppe_item_id, size, location_id, type, quantity, balance, unit_cost,
+           request_id, allocation_id, failure_id, user_id, reason)
+        VALUES
+          (line.id, line.ppe_item_id, line.size, line.location_id,
+           COALESCE(ctx->>'type', CASE WHEN change > 0 THEN 'TRANSFER' ELSE 'ADJUST' END),
+           change, CASE WHEN TG_OP = 'DELETE' THEN 0 ELSE NEW.quantity END, line.unit_cost,
+           (ctx->>'requestId')::uuid, (ctx->>'allocationId')::uuid, (ctx->>'failureId')::uuid,
+           COALESCE((ctx->>'userId')::uuid, NULLIF(current_setting('ppe.actor', true), '')::uuid), ctx->>'reason');
+        PERFORM set_config('ppe.movement', '', true);
+        RETURN NULL;
+      END $$ LANGUAGE plpgsql;
+    `);
+    if (!state?.trigger) {
+      await run(`
+        CREATE TRIGGER department_stocks_movement AFTER INSERT OR UPDATE OF quantity OR DELETE ON department_stocks
+          FOR EACH ROW EXECUTE PROCEDURE ppe_department_stock_movement();
+      `);
+    }
+  });

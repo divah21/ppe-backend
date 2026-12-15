@@ -10,7 +10,7 @@ const { sequelize } = require('../../database/db');
 const { deductStock } = require('../../helpers/stock_helper');
 
 const { refuseOwnRequest } = require('../../middlewares/own_request_middleware');
-const { refuseInactiveEmployee } = require('../../middlewares/employee_status_middleware');
+const { refuseInactiveEmployee, refuseDepartmentRequest } = require('../../middlewares/employee_status_middleware');
 const { skipOwnStages } = require('../../src/modules/requests/service');
 const { 
   sendRequestSubmittedToHOD, 
@@ -1035,7 +1035,7 @@ router.put('/:id/reject', authenticate, refuseOwnRequest, auditLog('UPDATE', 'Re
  * @desc    Fulfill approved request (create allocations)
  * @access  Private (Stores only)
  */
-router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), refuseOwnRequest, refuseInactiveEmployee('request'), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), refuseOwnRequest, refuseInactiveEmployee('request'), refuseDepartmentRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   const transaction = await sequelize.transaction();
   
   try {

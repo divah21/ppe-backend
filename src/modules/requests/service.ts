@@ -126,6 +126,8 @@ export const toRequestSummary = (r: Row, auth: AuthContext) => {
     statusLabel: STATUS_LABEL[r.status as RequestStatus],
     requestType: r.requestType as RequestType,
     isEmergencyVisitor: !!r.isEmergencyVisitor,
+    /** DEPARTMENT: stock for the department's store, for no one in particular */
+    kind: (r.kind ?? 'INDIVIDUAL') as 'INDIVIDUAL' | 'DEPARTMENT',
     employee: toEmployeeSummary(r.targetEmployee),
     visitor: r.get('visitorName') ? { name: r.get('visitorName') as string, company: (r.get('visitorCompany') as string | null) ?? null } : null,
     ...placement(r),
@@ -286,6 +288,8 @@ const buildTimeline = (r: Row, actors: Map<string, { id: string; name: string }>
     const at: Date | null = r[stage.date] ?? null;
     // SHEQ and department rep reviews only appear for requests that went through them
     if ((key === 'sheq' || key === 'deptRep') && !at && status !== STAGE_STATUS[key]) continue;
+    // A department's own request starts at the HOD
+    if (key === 'sectionRep' && r.kind === 'DEPARTMENT') continue;
     steps.push({
       key,
       label: stage.label,
@@ -298,7 +302,9 @@ const buildTimeline = (r: Row, actors: Map<string, { id: string; name: string }>
 
   steps.push({
     key: 'issue',
-    label: status === 'partially-fulfilled' ? 'Partly issued' : 'Issued by stores',
+    label: r.kind === 'DEPARTMENT'
+      ? status === 'partially-fulfilled' ? 'Partly sent to the department store' : 'Sent to the department store'
+      : status === 'partially-fulfilled' ? 'Partly issued' : 'Issued by stores',
     state:
       status === 'fulfilled'
         ? 'done'
@@ -441,7 +447,7 @@ const checkItems = async (items: CreateRequestInput['items']) => {
 };
 
 /** The fields that record a stage as passed: when, by whom (null when skipped) and why. */
-const stampStage = (key: StageKey, next: RequestStatus, approverId: string | null, comment: string | null) => {
+export const stampStage = (key: StageKey, next: RequestStatus, approverId: string | null, comment: string | null) => {
   const stage = STAGES[key];
   return { status: next, [stage.date]: new Date(), [stage.approver]: approverId, [stage.comment]: comment };
 };
