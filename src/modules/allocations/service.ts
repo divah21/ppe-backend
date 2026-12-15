@@ -16,11 +16,7 @@ import {
 } from './schemas';
 import type { z } from 'zod';
 
-/* eslint-disable-next-line @typescript-eslint/no-require-imports */
-const { deductStock, restoreStock } = require('../../../helpers/stock_helper') as {
-  deductStock: (id: string, qty: number, opts: { transaction: Transaction }) => Promise<number | null>;
-  restoreStock: (id: string, qty: number, opts: { transaction: Transaction }) => Promise<number | null>;
-};
+import { deductStock, restoreStock } from '../stock/ledger';
 
 const DAY_MS = 86_400_000;
 import { DEFAULT_FREQUENCY_MONTHS, awaitingRenewal, dueSql, newerHolding } from './rules';
@@ -431,7 +427,8 @@ export const returnAllocation = async (auth: AuthContext, id: string, input: Ret
       }));
     if (!stock) return 0;
     const quantity = Number(row.quantity);
-    return (await restoreStock(stock.id, quantity, { transaction: t })) === null ? 0 : quantity;
+    const movement = { type: 'RETURN' as const, allocationId: id, requestId: row.requestId ?? undefined };
+    return (await restoreStock(stock.id, quantity, { transaction: t, movement })) === null ? 0 : quantity;
   });
   return { allocation: await getAllocation(auth, id), restocked };
 };
@@ -472,22 +469,22 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
     order.push(['quantity', 'DESC']);
     const stock = await models.Stock.findOne({ where: stockWhere, order, transaction: t });
 
-    const remaining = stock ? await deductStock(stock.id, quantity, { transaction: t }) : null;
-    if (remaining === null || !stock) {
+    const insufficient = () => {
       const available = stock ? Number(stock.quantity) : 0;
-      throw new AppError(
+      return new AppError(
         'INSUFFICIENT_STOCK',
         `Not enough stock to renew ${item.name}${size ? ` (size ${size})` : ''}. Available: ${available}, needed: ${quantity}.`,
         { available, requested: quantity }
       );
-    }
+    };
+    if (!stock) throw insufficient();
 
     await old.update({ status: 'replaced' }, { transaction: t });
 
     const issueDate = new Date();
     const frequency = frequencyOf(item, old);
     const unitCost = stock.unitPriceUSD === null || stock.unitPriceUSD === undefined ? null : Number(stock.unitPriceUSD);
-    return models.Allocation.create(
+    const renewed = await models.Allocation.create(
       {
         employeeId: old.employeeId,
         ppeItemId: old.ppeItemId,
@@ -508,6 +505,10 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
       },
       { transaction: t }
     );
+    // Deducted after the new allocation exists so the ledger points at it; a shortfall rolls both back
+    const movement = { reason: 'Renewal', allocationId: renewed.id as string };
+    if ((await deductStock(stock.id, quantity, { transaction: t, movement })) === null) throw insufficient();
+    return renewed;
   });
   return getAllocation(auth, created.id);
 };

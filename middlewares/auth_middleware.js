@@ -1,4 +1,5 @@
 const { verifyToken, matchesPasswordVersion } = require('../helpers/jwt_helpers');
+const { runAsActor } = require('../src/core/actor');
 const { User, Role, Employee, Section, Department, JobTitle, CostCenter } = require('../models');
 
 /**
@@ -118,7 +119,7 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    next();
+    runAsActor(user.id, next);
   } catch (error) {
     console.error('Authentication error:', error);
     return res.status(500).json({

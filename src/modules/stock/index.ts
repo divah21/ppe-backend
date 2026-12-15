@@ -1,10 +1,15 @@
 import { Router } from 'express';
 import { audit, skipAudit } from '../../core/audit';
-import { ROLES, authenticate, requireRole } from '../../core/auth';
+import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
+import { localDay } from '../../core/dates';
 import { defineModule } from '../../core/module';
+import { generatedBy } from '../reports/service';
+import { streamWorkbook } from '../reports/xlsx';
+import { movementSheet } from './movement-sheet';
 import { importStock } from './import';
-import { adjustBody, bulkTopupBody, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody } from './schemas';
+import { listLocations, listMovements, stockMovements } from './movements';
+import { adjustBody, bulkTopupBody, movementListQuery, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody } from './schemas';
 import {
   adjustStock,
   bulkTopup,
@@ -14,7 +19,6 @@ import {
   getStock,
   listStock,
   stockLookups,
-  stockMovements,
   stockShortfalls,
   stockSummary,
   updateStock,
@@ -44,6 +48,20 @@ router.get(
   '/shortfalls',
   canRead,
   route(async (req, res) => ok(res, await stockShortfalls(parse(shortfallQuery, req.query).q)))
+);
+
+router.get('/locations', canRead, route(async (_req, res) => ok(res, await listLocations())));
+
+router.get(
+  '/movements',
+  canRead,
+  route(async (req, res) => {
+    const q = parse(movementListQuery, req.query);
+    const { rows, count } = await listMovements(q);
+    if (q.format === 'json') return paged(res, rows, count, q);
+    await audit(req, 'REPORT_EXPORT', 'Report', null, { report: 'stock-movements', filters: q, rows: rows.length });
+    await streamWorkbook(res, `stock-movements_${localDay(new Date())}.xlsx`, generatedBy(getAuth(req)), [movementSheet(rows, count)]);
+  })
 );
 
 router.post(

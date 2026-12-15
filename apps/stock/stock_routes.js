@@ -9,7 +9,7 @@ const { body, param } = require('express-validator');
 const { validate } = require('../../middlewares/validation_middleware');
 const { Op } = require('sequelize');
 const { validateRequestedSize } = require('../../middlewares/size_validation');
-const { deductStock, restoreStock } = require('../../helpers/stock_helper');
+const { deductStock, restoreStock, adjustmentType, withMovement } = require('../../helpers/stock_helper');
 
 /**
  * @route   GET /api/v1/stock
@@ -655,7 +655,7 @@ router.post(
         isUpdate = true;
       } else {
         // Create new stock entry
-        stock = await Stock.create({
+        stock = await withMovement({ type: 'RECEIPT', reason: 'New stock line' }, (transaction) => Stock.create({
           ppeItemId,
           quantity,
           minLevel,
@@ -675,7 +675,7 @@ router.post(
           notes: notes || null,
           eligibleDepartments: eligibleDepartments || null,
           eligibleSections: eligibleSections || null
-        });
+        }, { transaction }));
       }
 
       const createdStock = await Stock.findByPk(stock.id, {
@@ -724,7 +724,7 @@ router.put(
         });
       }
 
-      await stock.update(req.body);
+      await withMovement({ type: 'ADJUST', reason: 'Quantity edited on the stock line' }, (transaction) => stock.update(req.body, { transaction }));
 
       const updatedStock = await Stock.findByPk(stock.id, {
         include: [{ model: PPEItem, as: 'ppeItem' }]
@@ -774,8 +774,8 @@ router.put(
       }
 
       const newQuantity = adjustment === 0 ? stock.quantity
-        : adjustment < 0 ? await deductStock(stock.id, -adjustment)
-        : await restoreStock(stock.id, adjustment);
+        : adjustment < 0 ? await deductStock(stock.id, -adjustment, { movement: { type: adjustmentType(req.body.reasonCode), reason: req.body.reason } })
+        : await restoreStock(stock.id, adjustment, { movement: { type: adjustmentType(req.body.reasonCode), reason: req.body.reason } });
       if (newQuantity === null) {
         return res.status(400).json({
           success: false,
@@ -822,7 +822,7 @@ router.delete(
         });
       }
 
-      await stock.destroy();
+      await withMovement({ type: 'WRITE_OFF', reason: 'Stock line deleted' }, (transaction) => stock.destroy({ transaction }));
 
       res.json({
         success: true,
@@ -853,11 +853,9 @@ router.post(
     try {
       const { ids } = req.body;
 
-      const deletedCount = await Stock.destroy({
-        where: {
-          id: ids
-        }
-      });
+      const deletedCount = await withMovement({ type: 'WRITE_OFF', reason: 'Stock line deleted' }, (transaction) =>
+        Stock.destroy({ where: { id: ids }, transaction })
+      );
 
       res.json({
         success: true,
@@ -1207,7 +1205,7 @@ router.post(
           if (existingStock) {
             if (updateExisting) {
               // Update existing stock
-              await existingStock.update({
+              await withMovement({ type: 'ADJUST', reason: 'Spreadsheet upload (quantity replaced)' }, (transaction) => existingStock.update({
                 quantity: parseInt(quantity) || existingStock.quantity,
                 unitPriceUSD: unitPrice ? parseFloat(unitPrice) : existingStock.unitPriceUSD,
                 unitCost: unitPrice ? parseFloat(unitPrice) : existingStock.unitCost,
@@ -1216,7 +1214,7 @@ router.post(
                 expiryDate: parsedExpiryDate || existingStock.expiryDate,
                 batchNumber: batchNumber || existingStock.batchNumber,
                 lastRestocked: new Date()
-              });
+              }, { transaction }));
               results.updated.push({
                 itemRefCode,
                 ppeItemName: ppeItem.name,
@@ -1238,7 +1236,7 @@ router.post(
           } else {
             // Create new stock entry
             // Use itemRefCode as batchNumber to ensure each unique ITMREF_0 creates a separate stock entry
-            const newStock = await Stock.create({
+            const newStock = await withMovement({ type: 'RECEIPT', reason: 'Spreadsheet upload' }, (transaction) => Stock.create({
               ppeItemId: ppeItem.id,
               quantity: parseInt(quantity) || 0,
               minLevel: parseInt(minLevel) || 10,
@@ -1253,7 +1251,7 @@ router.post(
               batchNumber: stockBatchNumber,
               notes: fullDescription || null,
               lastRestocked: quantity > 0 ? new Date() : null
-            });
+            }, { transaction }));
 
             results.created.push({
               id: newStock.id,

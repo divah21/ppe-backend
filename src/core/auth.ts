@@ -1,4 +1,5 @@
 import type { CookieOptions, Request, RequestHandler, Response } from 'express';
+import { runAsActor } from './actor';
 import jwt from 'jsonwebtoken';
 import { config } from './config';
 import { models, type Row } from './db';
@@ -114,7 +115,7 @@ const PASSWORD_CHANGE_PATHS = ['/auth/me', '/auth/change-password', '/auth/logou
 
 /** Requires a valid v2 access token (cookie, or Bearer for API clients). */
 export const authenticate: RequestHandler = (req, _res, next) => {
-  attachAuth(req).then(() => next(), next);
+  attachAuth(req).then(() => runAsActor(req.auth!.userId, next), next);
 };
 
 const attachAuth = async (req: Request) => {

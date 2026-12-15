@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoDate } from '../../core/http';
 import { listQuery } from '../../core/http';
 
 export const ALLOCATION_STATUSES = ['active', 'expired', 'replaced', 'returned', 'not-required'] as const;
@@ -6,14 +7,6 @@ export const RETURN_CONDITIONS = ['good', 'fair', 'poor', 'damaged', 'lost'] as 
 /** Returned in one of these conditions, the item goes back on the shelf (v1 rule) */
 export const RESTOCK_CONDITIONS: ReadonlySet<string> = new Set(['good', 'fair']);
 
-const isoDate = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the format YYYY-MM-DD')
-  .refine((s) => {
-    // Date.parse rolls 2025-02-31 over to March, so compare the parts back
-    const d = new Date(`${s}T00:00:00Z`);
-    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-  }, 'Enter a valid date');
 
 const scopeFilters = {
   departmentId: z.string().uuid().optional(),

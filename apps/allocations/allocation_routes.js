@@ -843,7 +843,7 @@ router.post(
         }
 
         // If insufficient stock for this item, mark as pending and skip allocation
-        const remaining = stock ? await deductStock(stock.id, quantity, { transaction }) : null;
+        const remaining = stock ? await deductStock(stock.id, quantity, { transaction, movement: { requestId: req.params.requestId } }) : null;
         if (remaining === null) {
           // add to pending list for response and continue
           const sizeInfo = requestedSize ? ` (size: ${requestedSize})` : '';
@@ -1185,7 +1185,7 @@ router.put(
         });
 
         if (stock) {
-          await restoreStock(stock.id, Number(allocation.quantity), { transaction });
+          await restoreStock(stock.id, Number(allocation.quantity), { transaction, movement: { type: 'RETURN', allocationId: allocation.id } });
         }
       }
 
@@ -1274,7 +1274,7 @@ router.put(
         return res.status(400).json({ success: false, message: `Invalid renewal quantity: ${quantity}` });
       }
 
-      const remaining = stock ? await deductStock(stock.id, renewalQty, { transaction }) : null;
+      const remaining = stock ? await deductStock(stock.id, renewalQty, { transaction, movement: { reason: 'Renewal' } }) : null;
       if (remaining === null) {
         await transaction.rollback();
         const sizeInfo = renewalSize ? ` (size: ${renewalSize})` : '';

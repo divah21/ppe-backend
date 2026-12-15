@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import { CATEGORY_KEYS } from '../modules/settings/catalog';
 import { sequelize } from './db';
@@ -117,3 +118,139 @@ export const ensureEnumLabels = async () => {
   // Held items a move made unnecessary; kept for history, out of renewals and compliance
   await ensureEnumValues('enum_allocations_status', ['not-required']);
 };
+
+/*
+ * Stock locations and the movements ledger. A trigger on stocks writes one ledger row for every
+ * quantity change, whichever code made it (v1 routes included). The code making the change labels
+ * it through the transaction setting ppe.movement (helpers/stock_helper.js); unlabelled changes
+ * are recorded as receipts, adjustments or write-offs. Every existing line belongs to Main Stores.
+ */
+export const ensureStockLedger = () =>
+  sequelize.transaction(async (t) => {
+    const run = (sql: string, replacements?: Record<string, unknown>) => sequelize.query(sql, { transaction: t, replacements });
+    await run(`SET LOCAL lock_timeout = '15s'`);
+    const [state] = await sequelize.query<{ ledger: boolean; column: boolean; trigger: boolean }>(
+      `SELECT to_regclass('stock_movements') IS NOT NULL AS ledger,
+              EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_schema = current_schema() AND table_name = 'stocks' AND column_name = 'location_id') AS column,
+              EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'stocks'::regclass AND tgname = 'stocks_movement') AS trigger`,
+      { type: QueryTypes.SELECT, transaction: t }
+    );
+
+    await run(`
+      CREATE TABLE IF NOT EXISTS stock_locations (
+        id UUID PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        type VARCHAR(20) NOT NULL,
+        department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS stock_locations_one_main ON stock_locations (type) WHERE type = 'MAIN';
+      CREATE UNIQUE INDEX IF NOT EXISTS stock_locations_department ON stock_locations (department_id) WHERE type = 'DEPARTMENT';
+    `);
+    await run(
+      `INSERT INTO stock_locations (id, name, type) SELECT :id, 'Main Stores', 'MAIN'
+        WHERE NOT EXISTS (SELECT 1 FROM stock_locations WHERE type = 'MAIN')`,
+      { id: randomUUID() }
+    );
+    await run(`
+      CREATE OR REPLACE FUNCTION ppe_main_location() RETURNS UUID AS $$
+        SELECT id FROM stock_locations WHERE type = 'MAIN' LIMIT 1
+      $$ LANGUAGE sql STABLE;
+    `);
+    if (!state?.column) {
+      await run(`
+        ALTER TABLE stocks ADD COLUMN location_id UUID REFERENCES stock_locations(id);
+        UPDATE stocks SET location_id = ppe_main_location();
+        ALTER TABLE stocks ALTER COLUMN location_id SET DEFAULT ppe_main_location();
+        CREATE INDEX IF NOT EXISTS stocks_location_idx ON stocks (location_id);
+      `);
+    }
+
+    await run(`
+      CREATE TABLE IF NOT EXISTS stock_movements (
+        id BIGSERIAL PRIMARY KEY,
+        stock_id UUID,
+        ppe_item_id UUID,
+        size VARCHAR(50),
+        location_id UUID,
+        type VARCHAR(20) NOT NULL,
+        quantity INTEGER NOT NULL,
+        balance INTEGER,
+        unit_cost NUMERIC(12, 6),
+        request_id UUID,
+        allocation_id UUID,
+        failure_id UUID,
+        user_id UUID,
+        reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS stock_movements_line_time_idx ON stock_movements (stock_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS stock_movements_at_idx ON stock_movements (created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS stock_movements_item_time_idx ON stock_movements (ppe_item_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS stock_movements_user_time_idx ON stock_movements (user_id, created_at DESC, id DESC);
+    `);
+    await run(`
+      CREATE OR REPLACE FUNCTION ppe_stock_movement() RETURNS trigger AS $$
+      DECLARE
+        ctx JSONB := NULLIF(current_setting('ppe.movement', true), '')::jsonb;
+        line stocks%ROWTYPE;
+        change INTEGER;
+      BEGIN
+        IF TG_OP = 'DELETE' THEN line := OLD; change := -OLD.quantity;
+        ELSIF TG_OP = 'INSERT' THEN line := NEW; change := NEW.quantity;
+        ELSE line := NEW; change := NEW.quantity - OLD.quantity;
+        END IF;
+        IF COALESCE(change, 0) = 0 THEN RETURN NULL; END IF;
+        INSERT INTO stock_movements
+          (stock_id, ppe_item_id, size, location_id, type, quantity, balance, unit_cost,
+           request_id, allocation_id, failure_id, user_id, reason)
+        VALUES
+          (line.id, line.ppe_item_id, line.size, line.location_id,
+           COALESCE(ctx->>'type', CASE TG_OP WHEN 'INSERT' THEN 'RECEIPT' WHEN 'DELETE' THEN 'WRITE_OFF' ELSE 'ADJUST' END),
+           change, CASE WHEN TG_OP = 'DELETE' THEN 0 ELSE NEW.quantity END,
+           COALESCE(NULLIF(line.unit_price_u_s_d, 0), line.unit_cost),
+           (ctx->>'requestId')::uuid, (ctx->>'allocationId')::uuid, (ctx->>'failureId')::uuid,
+           COALESCE((ctx->>'userId')::uuid, NULLIF(current_setting('ppe.actor', true), '')::uuid), ctx->>'reason');
+        -- One label per change, so a later unlabelled change in the transaction is not mislabelled
+        PERFORM set_config('ppe.movement', '', true);
+        RETURN NULL;
+      END $$ LANGUAGE plpgsql;
+    `);
+    if (!state?.trigger) {
+      await run(`
+        CREATE TRIGGER stocks_movement AFTER INSERT OR UPDATE OF quantity OR DELETE ON stocks
+          FOR EACH ROW EXECUTE PROCEDURE ppe_stock_movement();
+      `);
+    }
+
+    // First run: carry over the history the old movements view pieced together, then open each line
+    if (!state?.ledger) {
+      await run(`
+        INSERT INTO stock_movements (stock_id, ppe_item_id, size, location_id, type, quantity, user_id, reason, created_at)
+        SELECT s.id, s.ppe_item_id, s.size, s.location_id,
+               CASE WHEN l.action = 'STOCK_ADJUST' OR d.change < 0 THEN 'ADJUST' ELSE 'RECEIPT' END,
+               d.change, l.user_id, COALESCE(l.meta->>'reason', l.changes->>'reason'), l.created_at
+          FROM audit_logs l
+          JOIN stocks s ON s.id = l.entity_id
+          CROSS JOIN LATERAL (SELECT COALESCE(l.meta->>'delta', l.meta->>'quantity', l.changes->>'delta', l.changes->>'quantity') AS raw) r
+          CROSS JOIN LATERAL (SELECT CASE WHEN r.raw ~ '^-?[0-9]+(\\.0+)?$' THEN r.raw::numeric::int END AS change) d
+         WHERE l.entity_type = 'Stock' AND l.action IN ('STOCK_CREATE', 'STOCK_TOPUP', 'STOCK_ADJUST', 'STOCK_IMPORT')
+           AND d.change <> 0;
+        INSERT INTO stock_movements (stock_id, ppe_item_id, size, location_id, type, quantity, request_id, allocation_id, user_id, created_at)
+        SELECT s.id, s.ppe_item_id, s.size, s.location_id, 'ISSUE', -a.quantity, a.request_id, a.id, a.issued_by_id, a.created_at
+          FROM allocations a JOIN stocks s ON s.id = a.stock_id
+         WHERE a.quantity > 0;
+        -- Returns put back on the shelf (good or fair); the condition was only ever kept in the notes
+        INSERT INTO stock_movements (stock_id, ppe_item_id, size, location_id, type, quantity, allocation_id, reason, created_at)
+        SELECT s.id, s.ppe_item_id, s.size, s.location_id, 'RETURN', a.quantity, a.id, 'Returned before the ledger started', a.updated_at
+          FROM allocations a JOIN stocks s ON s.id = a.stock_id
+         WHERE a.status = 'returned' AND a.quantity > 0 AND a.notes ~* 'in (good|fair) condition';
+        INSERT INTO stock_movements (stock_id, ppe_item_id, size, location_id, type, quantity, balance, unit_cost, reason)
+        SELECT id, ppe_item_id, size, location_id, 'OPENING', 0, quantity,
+               COALESCE(NULLIF(unit_price_u_s_d, 0), unit_cost), 'Balance when the ledger started'
+          FROM stocks;
+      `);
+    }
+  });

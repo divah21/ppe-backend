@@ -56,6 +56,13 @@ const Stock = sequelize.define('Stock', {
     allowNull: true,
     defaultValue: 'Main Store'
   },
+  locationId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'location_id',
+    references: { model: 'stock_locations', key: 'id' },
+    comment: 'Store holding the line (stock_locations); the database defaults it to Main Stores'
+  },
   binLocation: {
     type: DataTypes.STRING(50),
     allowNull: true,

@@ -1074,7 +1074,7 @@ router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), refuseO
       // find stock for this PPE item, prefer highest quantity
       let stock = await Stock.findOne({ where: { ppeItemId: item.ppeItemId }, order: [['quantity', 'DESC']], transaction });
 
-      const remaining = stock ? await deductStock(stock.id, Number(item.quantity), { transaction }) : null;
+      const remaining = stock ? await deductStock(stock.id, Number(item.quantity), { transaction, movement: { requestId: request.id } }) : null;
       if (remaining === null) {
         pendingItems.push({
           requestItemId: item.id,
