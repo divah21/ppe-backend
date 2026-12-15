@@ -173,7 +173,7 @@ export const getJobTitleMatrix = async (auth: AuthContext, jobTitleId: string) =
 };
 
 /** Loads and row-locks the owners (job titles or sections) of a batch, in id order to avoid deadlocks. */
-const lockOwners = async (
+export const lockOwners = async (
   auth: AuthContext,
   model: 'JobTitle' | 'Section',
   ids: string[],
@@ -223,122 +223,122 @@ export interface SaveResult {
   deleted: number;
 }
 
-export const saveJobTitleMatrix = (auth: AuthContext, input: JobTitleSaveInput): Promise<SaveResult> =>
-  inTransaction(async (t) => {
-    const ids = unique([...input.upserts, ...input.deletes].map((e) => e.jobTitleId)).sort();
-    const jobTitles = await lockOwners(auth, 'JobTitle', ids, t);
-    const items = await loadPpeItems(unique(input.upserts.map((e) => e.ppeItemId)), t);
-    const names = unique([...jobTitles.values()].map((jt) => lower(jt.name)));
+/** Saves job-title matrix changes inside the caller's transaction. */
+export const writeJobTitleMatrix = async (t: Transaction, auth: AuthContext, input: JobTitleSaveInput): Promise<SaveResult> => {
+  const ids = unique([...input.upserts, ...input.deletes].map((e) => e.jobTitleId)).sort();
+  const jobTitles = await lockOwners(auth, 'JobTitle', ids, t);
+  const items = await loadPpeItems(unique(input.upserts.map((e) => e.ppeItemId)), t);
+  const names = unique([...jobTitles.values()].map((jt) => lower(jt.name)));
 
-    const existing = await jobTitleMatrixRows([...jobTitles.values()], { transaction: t, lock: true });
-    const own = (jobTitleId: string, ppeItemId: string) =>
-      existing.find((r) => r.jobTitleId === jobTitleId && r.ppeItemId === ppeItemId);
-    // Active legacy row held by the job title's name; shared, so it is never changed here
-    const legacy = (jobTitleId: string, ppeItemId: string) => {
-      const name = lower(jobTitles.get(jobTitleId)!.name);
-      return existing.find((r) => !r.jobTitleId && r.ppeItemId === ppeItemId && lower(r.jobTitle ?? '') === name);
-    };
+  const existing = await jobTitleMatrixRows([...jobTitles.values()], { transaction: t, lock: true });
+  const own = (jobTitleId: string, ppeItemId: string) =>
+    existing.find((r) => r.jobTitleId === jobTitleId && r.ppeItemId === ppeItemId);
+  // Active legacy row held by the job title's name; shared, so it is never changed here
+  const legacy = (jobTitleId: string, ppeItemId: string) => {
+    const name = lower(jobTitles.get(jobTitleId)!.name);
+    return existing.find((r) => !r.jobTitleId && r.ppeItemId === ppeItemId && lower(r.jobTitle ?? '') === name);
+  };
 
-    // v1's unique index is on (job title name, item): a same-named job title in another
-    // section may already hold the name, in which case the row is linked by id only
-    const takenNames = new Set(
-      (
-        await models.JobTitlePPEMatrix.findAll({
-          attributes: ['jobTitle', 'ppeItemId'],
-          where: {
-            [Op.and]: [
-              sqlWhere(fn('lower', fn('trim', col('job_title'))), { [Op.in]: names }),
-              { ppeItemId: [...items.keys()] },
-            ],
-          },
-          transaction: t,
-        })
-      ).map((r) => `${lower(r.jobTitle ?? '')}:${r.ppeItemId}`)
-    );
+  // v1's unique index is on (job title name, item): a same-named job title in another
+  // section may already hold the name, in which case the row is linked by id only
+  const takenNames = new Set(
+    (
+      await models.JobTitlePPEMatrix.findAll({
+        attributes: ['jobTitle', 'ppeItemId'],
+        where: {
+          [Op.and]: [
+            sqlWhere(fn('lower', fn('trim', col('job_title'))), { [Op.in]: names }),
+            { ppeItemId: [...items.keys()] },
+          ],
+        },
+        transaction: t,
+      })
+    ).map((r) => `${lower(r.jobTitle ?? '')}:${r.ppeItemId}`)
+  );
 
-    let created = 0;
-    let updated = 0;
-    for (const e of input.upserts) {
-      const item = items.get(e.ppeItemId)!;
-      const jt = jobTitles.get(e.jobTitleId)!;
-      const row = own(e.jobTitleId, e.ppeItemId);
-      if (row) {
-        const wasRemoved = row.isActive === false;
-        await row.update(
-          {
-            quantityRequired: e.quantityRequired,
-            ...(e.replacementFrequency !== undefined && { replacementFrequency: months(e.replacementFrequency, item) }),
-            ...(e.heavyUseFrequency !== undefined && { heavyUseFrequency: e.heavyUseFrequency }),
-            ...(e.isMandatory !== undefined && { isMandatory: e.isMandatory }),
-            ...(e.notes !== undefined && { notes: e.notes }),
-            category: item.category ?? row.category,
-            isActive: true,
-          },
-          { transaction: t }
-        );
-        if (wasRemoved) created++;
-        else updated++;
-        continue;
-      }
-      // Editing a shared legacy row gives this job title its own copy; fields left out keep the legacy values
-      const base = legacy(e.jobTitleId, e.ppeItemId);
-      const nameKey = `${lower(jt.name)}:${e.ppeItemId}`;
-      await models.JobTitlePPEMatrix.create(
+  let created = 0;
+  let updated = 0;
+  for (const e of input.upserts) {
+    const item = items.get(e.ppeItemId)!;
+    const jt = jobTitles.get(e.jobTitleId)!;
+    const row = own(e.jobTitleId, e.ppeItemId);
+    if (row) {
+      const wasRemoved = row.isActive === false;
+      await row.update(
         {
-          jobTitleId: e.jobTitleId,
-          jobTitle: takenNames.has(nameKey) ? null : jt.name,
-          ppeItemId: e.ppeItemId,
           quantityRequired: e.quantityRequired,
-          replacementFrequency:
-            e.replacementFrequency !== undefined || !base
-              ? months(e.replacementFrequency, item)
-              : ((base.replacementFrequency as number | null) ?? null),
-          heavyUseFrequency: e.heavyUseFrequency !== undefined ? e.heavyUseFrequency : ((base?.heavyUseFrequency as number | null) ?? null),
-          isMandatory: e.isMandatory ?? (base ? base.isMandatory !== false : true),
-          notes: e.notes !== undefined ? e.notes : ((base?.notes as string | null) ?? null),
-          category: item.category ?? base?.category ?? null,
+          ...(e.replacementFrequency !== undefined && { replacementFrequency: months(e.replacementFrequency, item) }),
+          ...(e.heavyUseFrequency !== undefined && { heavyUseFrequency: e.heavyUseFrequency }),
+          ...(e.isMandatory !== undefined && { isMandatory: e.isMandatory }),
+          ...(e.notes !== undefined && { notes: e.notes }),
+          category: item.category ?? row.category,
           isActive: true,
         },
         { transaction: t }
       );
-      takenNames.add(nameKey);
-      if (base) updated++;
-      else created++;
+      if (wasRemoved) created++;
+      else updated++;
+      continue;
     }
+    // Editing a shared legacy row gives this job title its own copy; fields left out keep the legacy values
+    const base = legacy(e.jobTitleId, e.ppeItemId);
+    const nameKey = `${lower(jt.name)}:${e.ppeItemId}`;
+    await models.JobTitlePPEMatrix.create(
+      {
+        jobTitleId: e.jobTitleId,
+        jobTitle: takenNames.has(nameKey) ? null : jt.name,
+        ppeItemId: e.ppeItemId,
+        quantityRequired: e.quantityRequired,
+        replacementFrequency:
+          e.replacementFrequency !== undefined || !base
+            ? months(e.replacementFrequency, item)
+            : ((base.replacementFrequency as number | null) ?? null),
+        heavyUseFrequency: e.heavyUseFrequency !== undefined ? e.heavyUseFrequency : ((base?.heavyUseFrequency as number | null) ?? null),
+        isMandatory: e.isMandatory ?? (base ? base.isMandatory !== false : true),
+        notes: e.notes !== undefined ? e.notes : ((base?.notes as string | null) ?? null),
+        category: item.category ?? base?.category ?? null,
+        isActive: true,
+      },
+      { transaction: t }
+    );
+    takenNames.add(nameKey);
+    if (base) updated++;
+    else created++;
+  }
 
-    let deleted = 0;
-    const doomed: string[] = [];
-    for (const d of input.deletes) {
-      const row = own(d.jobTitleId, d.ppeItemId);
-      const shared = legacy(d.jobTitleId, d.ppeItemId);
-      if (shared) {
-        // Hide the shared legacy row for this job title only
-        if (!row) {
-          await models.JobTitlePPEMatrix.create(
-            {
-              jobTitleId: d.jobTitleId,
-              jobTitle: null,
-              ppeItemId: d.ppeItemId,
-              quantityRequired: shared.quantityRequired,
-              category: shared.category ?? null,
-              isActive: false,
-            },
-            { transaction: t }
-          );
-          deleted++;
-        } else if (row.isActive !== false) {
-          await row.update({ isActive: false }, { transaction: t });
-          deleted++;
-        }
-      } else if (row) {
-        if (row.isActive !== false) deleted++;
-        doomed.push(row.id as string);
+  let deleted = 0;
+  const doomed: string[] = [];
+  for (const d of input.deletes) {
+    const row = own(d.jobTitleId, d.ppeItemId);
+    const shared = legacy(d.jobTitleId, d.ppeItemId);
+    if (shared) {
+      // Hide the shared legacy row for this job title only
+      if (!row) {
+        await models.JobTitlePPEMatrix.create(
+          {
+            jobTitleId: d.jobTitleId,
+            jobTitle: null,
+            ppeItemId: d.ppeItemId,
+            quantityRequired: shared.quantityRequired,
+            category: shared.category ?? null,
+            isActive: false,
+          },
+          { transaction: t }
+        );
+        deleted++;
+      } else if (row.isActive !== false) {
+        await row.update({ isActive: false }, { transaction: t });
+        deleted++;
       }
+    } else if (row) {
+      if (row.isActive !== false) deleted++;
+      doomed.push(row.id as string);
     }
-    if (doomed.length) await models.JobTitlePPEMatrix.destroy({ where: { id: doomed }, transaction: t });
+  }
+  if (doomed.length) await models.JobTitlePPEMatrix.destroy({ where: { id: doomed }, transaction: t });
 
-    return { created, updated, deleted };
-  });
+  return { created, updated, deleted };
+};
 
 export const deleteJobTitleEntry = (auth: AuthContext, id: string) =>
   inTransaction(async (t) => {
@@ -422,57 +422,57 @@ export const getSectionMatrix = async (auth: AuthContext, sectionId: string) => 
   return toSectionRow(s, (await loadSectionEntries([s])).get(s.id)!);
 };
 
-export const saveSectionMatrix = (auth: AuthContext, input: SectionSaveInput): Promise<SaveResult> =>
-  inTransaction(async (t) => {
-    const ids = unique([...input.upserts, ...input.deletes].map((e) => e.sectionId)).sort();
-    await lockOwners(auth, 'Section', ids, t);
-    await loadPpeItems(unique(input.upserts.map((e) => e.ppeItemId)), t);
+/** Saves section matrix changes inside the caller's transaction. */
+export const writeSectionMatrix = async (t: Transaction, auth: AuthContext, input: SectionSaveInput): Promise<SaveResult> => {
+  const ids = unique([...input.upserts, ...input.deletes].map((e) => e.sectionId)).sort();
+  await lockOwners(auth, 'Section', ids, t);
+  await loadPpeItems(unique(input.upserts.map((e) => e.ppeItemId)), t);
 
-    const existing = await models.SectionPPEMatrix.findAll({
-      where: { sectionId: ids },
-      lock: t.LOCK.UPDATE,
-      transaction: t,
-    });
-    const find = (sectionId: string, ppeItemId: string) =>
-      existing.find((r) => r.sectionId === sectionId && r.ppeItemId === ppeItemId);
-
-    let created = 0;
-    let updated = 0;
-    for (const e of input.upserts) {
-      const row = find(e.sectionId, e.ppeItemId);
-      if (row) {
-        await row.update(
-          {
-            quantityRequired: e.quantityRequired,
-            ...(e.replacementFrequency !== undefined && { replacementFrequency: e.replacementFrequency }),
-            ...(e.isMandatory !== undefined && { isMandatory: e.isMandatory }),
-            ...(e.notes !== undefined && { notes: e.notes }),
-            isActive: true,
-          },
-          { transaction: t }
-        );
-        updated++;
-      } else {
-        await models.SectionPPEMatrix.create(
-          {
-            sectionId: e.sectionId,
-            ppeItemId: e.ppeItemId,
-            quantityRequired: e.quantityRequired,
-            replacementFrequency: e.replacementFrequency ?? null,
-            isMandatory: e.isMandatory ?? true,
-            notes: e.notes ?? null,
-            isActive: true,
-          },
-          { transaction: t }
-        );
-        created++;
-      }
-    }
-
-    const doomed = input.deletes.map((d) => find(d.sectionId, d.ppeItemId)?.id).filter((id): id is string => !!id);
-    const deleted = doomed.length ? await models.SectionPPEMatrix.destroy({ where: { id: doomed }, transaction: t }) : 0;
-    return { created, updated, deleted };
+  const existing = await models.SectionPPEMatrix.findAll({
+    where: { sectionId: ids },
+    lock: t.LOCK.UPDATE,
+    transaction: t,
   });
+  const find = (sectionId: string, ppeItemId: string) =>
+    existing.find((r) => r.sectionId === sectionId && r.ppeItemId === ppeItemId);
+
+  let created = 0;
+  let updated = 0;
+  for (const e of input.upserts) {
+    const row = find(e.sectionId, e.ppeItemId);
+    if (row) {
+      await row.update(
+        {
+          quantityRequired: e.quantityRequired,
+          ...(e.replacementFrequency !== undefined && { replacementFrequency: e.replacementFrequency }),
+          ...(e.isMandatory !== undefined && { isMandatory: e.isMandatory }),
+          ...(e.notes !== undefined && { notes: e.notes }),
+          isActive: true,
+        },
+        { transaction: t }
+      );
+      updated++;
+    } else {
+      await models.SectionPPEMatrix.create(
+        {
+          sectionId: e.sectionId,
+          ppeItemId: e.ppeItemId,
+          quantityRequired: e.quantityRequired,
+          replacementFrequency: e.replacementFrequency ?? null,
+          isMandatory: e.isMandatory ?? true,
+          notes: e.notes ?? null,
+          isActive: true,
+        },
+        { transaction: t }
+      );
+      created++;
+    }
+  }
+
+  const doomed = input.deletes.map((d) => find(d.sectionId, d.ppeItemId)?.id).filter((id): id is string => !!id);
+  const deleted = doomed.length ? await models.SectionPPEMatrix.destroy({ where: { id: doomed }, transaction: t }) : 0;
+  return { created, updated, deleted };
+};
 
 export const deleteSectionEntry = (auth: AuthContext, id: string) =>
   inTransaction(async (t) => {

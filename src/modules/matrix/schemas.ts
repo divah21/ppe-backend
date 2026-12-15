@@ -77,6 +77,9 @@ const sectionEntry = z.object({
 
 const atLeastOne = (b: { upserts: unknown[]; deletes: unknown[] }) => b.upserts.length + b.deletes.length > 0;
 
+/** Mark held items people no longer need as not-required */
+const retire = z.boolean().default(false);
+
 export const jobTitleSaveBody = z
   .object({
     upserts: z
@@ -89,6 +92,7 @@ export const jobTitleSaveBody = z
       .max(MAX_BATCH)
       .default([])
       .superRefine(noDuplicates(jobTitleKey, 'This item is removed twice')),
+    retire,
   })
   .refine(atLeastOne, { message: 'There are no changes to save', path: ['upserts'] })
   .superRefine((b, ctx) => {
@@ -112,6 +116,7 @@ export const sectionSaveBody = z
       .max(MAX_BATCH)
       .default([])
       .superRefine(noDuplicates(sectionKey, 'This item is removed twice')),
+    retire,
   })
   .refine(atLeastOne, { message: 'There are no changes to save', path: ['upserts'] })
   .superRefine((b, ctx) => {

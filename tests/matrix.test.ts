@@ -51,7 +51,7 @@ describe('PUT /matrix/job-titles/entries', () => {
       ],
     });
     expect(created.status).toBe(200);
-    expect(created.body.data).toEqual({ created: 3, updated: 0, deleted: 0 });
+    expect(created.body.data).toMatchObject({ created: 3, updated: 0, deleted: 0, retired: 0 });
 
     const a = (await admin.get(`${JT}/${jtA.id}`)).body.data;
     const byItem = Object.fromEntries(a.entries.map((e: Row['entries'][number]) => [e.ppeItemId, e]));
@@ -66,7 +66,7 @@ describe('PUT /matrix/job-titles/entries', () => {
       upserts: [{ jobTitleId: jtA.id, ppeItemId: gloves.id, quantityRequired: 4 }],
       deletes: [{ jobTitleId: jtA.id, ppeItemId: boots.id }],
     });
-    expect(saved.body.data).toEqual({ created: 0, updated: 1, deleted: 1 });
+    expect(saved.body.data).toMatchObject({ created: 0, updated: 1, deleted: 1, retired: 0 });
     const after = (await admin.get(`${JT}/${jtA.id}`)).body.data;
     // Fields left out of an update keep their value
     expect(after.entries).toHaveLength(1);
@@ -229,7 +229,7 @@ describe('section matrix', () => {
       ],
     });
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ created: 3, updated: 0, deleted: 0 });
+    expect(res.body.data).toMatchObject({ created: 3, updated: 0, deleted: 0, retired: 0 });
 
     const row = (await admin.get(`${SEC}/${mine.section.id}`)).body.data;
     expect(row.department).toMatchObject({ id: mine.department.id });
@@ -253,7 +253,7 @@ describe('section matrix', () => {
       upserts: [{ sectionId: mine.section.id, ppeItemId: gloves.id, quantityRequired: 3, replacementFrequency: 4 }],
       deletes: [{ sectionId: mine.section.id, ppeItemId: boots.id }],
     });
-    expect(res.body.data).toEqual({ created: 0, updated: 1, deleted: 1 });
+    expect(res.body.data).toMatchObject({ created: 0, updated: 1, deleted: 1, retired: 0 });
     const row = (await admin.get(`${SEC}/${mine.section.id}`)).body.data;
     expect(row.entries).toHaveLength(1);
     expect(row.entries[0]).toMatchObject({ quantityRequired: 3, replacementFrequency: 4 });

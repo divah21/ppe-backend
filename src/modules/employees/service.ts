@@ -8,7 +8,7 @@ import { conflict, fieldError, forbidden, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { logger } from '../../core/logger';
 import { closeOnExit, type ExitInput } from './lifecycle';
-import { allowedActions, employeeScope, sectionScope, sectionWithinScope } from './policy';
+import { allowedActions, employeeReadScope, employeeScope, sectionScope, sectionWithinScope } from './policy';
 import type { EmployeeInput, EmployeeUpdate, employeeListQuery, employeeOptionsQuery, TransferQuery } from './schemas';
 import {
   canRaiseRequests,
@@ -20,6 +20,7 @@ import {
   transferPreview,
   type KnownDepartments,
 } from './transfer';
+import { inApp, notify, userIdsWithRole } from '../notifications/store';
 import { raiseTransferRequest } from '../requests/service';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
@@ -85,7 +86,7 @@ export const toEmployee = (row: Row, auth: AuthContext) => {
       : null,
     createdAt: row.createdAt as Date,
     updatedAt: row.updatedAt as Date,
-    allowedActions: allowedActions(auth, !!row.isActive, row.employmentStatus === 'EXITED'),
+    allowedActions: allowedActions(auth, { isActive: !!row.isActive, exited: row.employmentStatus === 'EXITED', sectionId: row.sectionId as string | null }),
   };
 };
 
@@ -125,7 +126,7 @@ const inDepartment = (departmentId: string) =>
   literal(`(SELECT s.id FROM sections s WHERE s.department_id = ${sequelize.escape(departmentId)})`);
 
 export const listEmployees = async (auth: AuthContext, q: z.infer<typeof employeeListQuery>) => {
-  const where: WhereOptions[] = [employeeScope(auth)];
+  const where: WhereOptions[] = [employeeReadScope(auth)];
   if (q.q) where.push(searchWhere(q.q));
   if (q.departmentId) where.push({ sectionId: { [Op.in]: inDepartment(q.departmentId) } });
   if (q.sectionId) where.push({ sectionId: q.sectionId });
@@ -154,7 +155,7 @@ const JOB_TYPE = `UPPER(TRIM("Employee"."jobType"))`;
 
 /** Figures for the employees cards, within the user's scope and the chosen department or section. */
 export const employeeSummary = async (auth: AuthContext, q: { departmentId?: string; sectionId?: string }) => {
-  const where: WhereOptions[] = [employeeScope(auth)];
+  const where: WhereOptions[] = [employeeReadScope(auth)];
   if (q.departmentId) where.push({ sectionId: { [Op.in]: inDepartment(q.departmentId) } });
   if (q.sectionId) where.push({ sectionId: q.sectionId });
   const [r] = (await models.Employee.findAll({
@@ -177,7 +178,7 @@ export const employeeSummary = async (auth: AuthContext, q: { departmentId?: str
 /** Job types in use, for the list filter. */
 export const employeeJobTypes = async (auth: AuthContext) => {
   const rows = (await models.Employee.findAll({
-    where: { [Op.and]: [employeeScope(auth), sequelize.where(literal(JOB_TYPE), { [Op.ne]: '' })] },
+    where: { [Op.and]: [employeeReadScope(auth), sequelize.where(literal(JOB_TYPE), { [Op.ne]: '' })] },
     attributes: [[literal(`DISTINCT ${JOB_TYPE}`), 'jobType']],
     raw: true,
   })) as unknown as Array<{ jobType: string }>;
@@ -243,14 +244,20 @@ export const employeeLookups = async (auth: AuthContext) => {
   };
 };
 
-export const findInScope = async (auth: AuthContext, id: string, t?: Transaction) => {
+const findEmployee = async (scope: WhereOptions, id: string, t?: Transaction) => {
   const row = await models.Employee.findOne({
-    where: { [Op.and]: [employeeScope(auth), { id }] },
+    where: { [Op.and]: [scope, { id }] },
     ...(t ? { transaction: t, lock: t.LOCK.UPDATE } : { include: INCLUDE }),
   });
   if (!row) throw notFound('Employee');
   return row;
 };
+
+/** An employee the user may act on; inside a transaction the row is locked. */
+export const findInScope = (auth: AuthContext, id: string, t?: Transaction) => findEmployee(employeeScope(auth), id, t);
+
+/** An employee the user may look at, which for a section rep includes the rest of their department. */
+export const findReadable = (auth: AuthContext, id: string) => findEmployee(employeeReadScope(auth), id);
 
 /**
  * Renewal date the way v1 shows it: issue date plus the item's replacement frequency, falling back
@@ -308,7 +315,7 @@ const toRequest = (row: Row) => ({
 });
 
 export const getEmployee = async (auth: AuthContext, id: string) => {
-  const row = await findInScope(auth, id);
+  const row = await findReadable(auth, id);
   const [allocations, requests, requestCount, transfers] = await Promise.all([
     models.Allocation.findAll({
       where: { employeeId: id, status: 'active' },
@@ -473,7 +480,23 @@ export const updateEmployee = async (
     }
     return { ...summary, notRequired, requestId };
   });
-  return { employee: toEmployee(await findInScope(auth, id), auth), transfer };
+  const employee = toEmployee(await findInScope(auth, id), auth);
+  if (transfer?.departmentChanged) inApp(() => noticeArrival(auth.userId, employee));
+  return { employee, transfer };
+};
+
+/** Tells the receiving department's HOD and department reps that someone has moved in. */
+const noticeArrival = async (actorId: string, employee: EmployeeDto) => {
+  if (!employee.department?.id) return;
+  const keepers = await userIdsWithRole([ROLES.HOD, ROLES.DEPARTMENT_REP], { departmentId: employee.department.id });
+  await notify(keepers, {
+    type: 'employee.transferred',
+    title: `${employee.firstName} ${employee.lastName} moved into ${employee.department.name}`,
+    body: `${employee.worksNumber}, now in ${employee.section?.name ?? 'a new section'}. Check their PPE against the new matrix.`,
+    link: `/v2/employees/${employee.id}`,
+    entityType: 'Employee',
+    entityId: employee.id,
+  }, actorId);
 };
 
 /** What moving the employee to another section or job title would change. */

@@ -12,6 +12,13 @@ export type Notice = {
   entityId?: string | null;
 };
 
+/** Runs notice work in the background when in-app notifications are on, logging rather than throwing. */
+export const inApp = (fn: () => Promise<unknown>) => {
+  void (async () => {
+    if (await isEnabled('inAppNotifications')) await fn();
+  })().catch((err) => logger.error({ err }, 'In-app notification failed'));
+};
+
 /** Writes one notice per person, skipping whoever caused it. Never throws: a notice is not worth failing the action. */
 export const notify = async (userIds: Array<string | null | undefined>, notice: Notice, except?: string | null) => {
   const ids = [...new Set(userIds.filter((id): id is string => !!id && id !== except))];

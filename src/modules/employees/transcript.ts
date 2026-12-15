@@ -4,7 +4,7 @@ import { localDay } from '../../core/dates';
 import { sequelize } from '../../core/db';
 import { requestNumber } from '../requests/service';
 import { HELD_STATUSES } from '../allocations/rules';
-import { findInScope, toEmployee } from './service';
+import { findReadable, toEmployee } from './service';
 
 type IssueRow = {
   id: string;
@@ -44,7 +44,7 @@ const REASON = `COALESCE('Failure: ' || fr.failure_type, ri.reason, r.request_ty
  * dated markers. The same for people who have left: nothing here depends on being active.
  */
 export const employeeTranscript = async (auth: AuthContext, id: string) => {
-  const employee = toEmployee(await findInScope(auth, id), auth);
+  const employee = toEmployee(await findReadable(auth, id), auth);
   const [issues, events] = await Promise.all([
     sequelize.query<IssueRow>(
       `SELECT a.id, a.issue_date, a.created_at, p.name AS item_name, p.item_code, a.size, a.quantity, a.unit_cost, a.total_cost,
