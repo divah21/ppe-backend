@@ -9,7 +9,7 @@ import { streamWorkbook } from '../reports/xlsx';
 import { movementSheet } from './movement-sheet';
 import { importStock } from './import';
 import { listLocations, listMovements, stockMovements } from './movements';
-import { adjustBody, bulkTopupBody, movementListQuery, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody, substitutionQuery } from './schemas';
+import { adjustBody, bulkTopupBody, quarantineBody, movementListQuery, shortfallQuery, stockCreateBody, stockImportBody, stockListQuery, stockUpdateBody, substitutionQuery } from './schemas';
 import { substitutionSummary } from './substitutions';
 import {
   adjustStock,
@@ -23,6 +23,7 @@ import {
   stockShortfalls,
   stockSummary,
   updateStock,
+  setQuarantine,
 } from './service';
 
 const router = Router();
@@ -177,6 +178,32 @@ router.post(
       previousQuantity: result.previousQuantity,
       newQuantity: result.quantity,
     });
+    return ok(res, result);
+  })
+);
+
+// Stores and SHEQ can stop issues from a batch under investigation
+const canQuarantine = requireRole(ROLES.STORES, ROLES.SHEQ);
+
+router.post(
+  '/:id/quarantine',
+  canQuarantine,
+  route(async (req, res) => {
+    const { id } = parse(uuidParam, req.params);
+    const { reason } = parse(quarantineBody, req.body);
+    const result = await setQuarantine(id, true, reason);
+    await audit(req, 'STOCK_QUARANTINE', 'Stock', id, { reason, batchNumber: result.batchNumber });
+    return ok(res, result);
+  })
+);
+
+router.post(
+  '/:id/release',
+  canQuarantine,
+  route(async (req, res) => {
+    const { id } = parse(uuidParam, req.params);
+    const result = await setQuarantine(id, false, null);
+    await audit(req, 'STOCK_RELEASE', 'Stock', id, { batchNumber: result.batchNumber });
     return ok(res, result);
   })
 );

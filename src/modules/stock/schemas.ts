@@ -136,3 +136,7 @@ export const stockImportBody = z.object({
 export type StockImportInput = z.infer<typeof stockImportBody>;
 
 export const shortfallQuery = z.object({ q: z.string().trim().max(100).optional() });
+
+export const quarantineBody = z.object({
+  reason: z.string({ required_error: 'Give a reason' }).trim().min(3, 'Give a reason').max(500),
+});

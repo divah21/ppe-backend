@@ -1,3 +1,4 @@
+import { prematureFailures } from './premature';
 import { Router } from 'express';
 import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { audit } from '../../core/audit';
@@ -9,6 +10,7 @@ import {
   allocationOptionsQuery,
   failureBody,
   failureAnalyticsQuery,
+  prematureQuery,
   failureListQuery,
   optionsQuery,
   replaceBody,
@@ -47,6 +49,11 @@ router.get(
 router.get(
   '/analytics',
   route(async (req, res) => ok(res, await failureAnalytics(getAuth(req), parse(failureAnalyticsQuery, req.query))))
+);
+
+router.get(
+  '/premature',
+  route(async (req, res) => ok(res, await prematureFailures(getAuth(req), parse(prematureQuery, req.query))))
 );
 
 router.get(

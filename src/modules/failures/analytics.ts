@@ -2,7 +2,6 @@ import { QueryTypes } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { filterSql, scopeOf } from '../../core/scope';
-import { RENEWAL_SQL } from '../dashboard/scope';
 import type { FailureAnalyticsQuery } from './schemas';
 import { OPEN_STATUSES } from './service';
 
@@ -24,8 +23,8 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
     SELECT fr.id, fr.reported_date, fr.severity::text AS severity, fr.failure_type::text AS failure_type, fr.status::text AS status,
            fr.ppe_item_id, p.name AS item_name, d.name AS department, NULLIF(TRIM(fr.observed_at), '') AS environment,
            a.id AS allocation_id,
-           -- Failed before the issue was due for renewal, by the rule the renewals screen uses
-           (a.id IS NOT NULL AND COALESCE(fr.failure_date, fr.reported_date) < ${RENEWAL_SQL('a', 'p')}) AS premature,
+           -- Failed before its expected life, heavy use included (see failures/context.ts)
+           COALESCE(fr.premature, FALSE) AS premature,
            -- Closed when SHEQ rejected it, else when the replacement was issued (updated_at only as a fallback)
            CASE WHEN fr.status::text IN (:closed)
                 THEN EXTRACT(EPOCH FROM COALESCE(rep.created_at, fr.sheq_review_date, fr.updated_at) - fr.reported_date) / 86400 END AS days_to_close

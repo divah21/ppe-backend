@@ -3,6 +3,10 @@ import { listQuery } from '../../core/http';
 
 export const FAILURE_TYPES = ['damage', 'defect', 'lost', 'wear'] as const;
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+/** Why PPE failed: suggested by the reporter, confirmed by SHEQ at review */
+export const FAILURE_CAUSES = ['normal-wear', 'harsh-conditions', 'misuse', 'manufacturing-defect', 'wrong-size', 'lost-stolen', 'unknown'] as const;
+/** What the premature analysis groups failures by */
+export const PREMATURE_GROUPS = ['item', 'batch', 'brand', 'section', 'jobTitle', 'employee'] as const;
 export const STATUSES = ['pending-sheq-review', 'sheq-approved', 'stores-processing', 'resolved', 'replaced'] as const;
 export type FailureStatus = (typeof STATUSES)[number];
 
@@ -21,6 +25,8 @@ export const failureListQuery = listQuery(['reportedDate', 'failureDate', 'sever
   /** Where it happened (v1 "environment") and the brand, matched as typed */
   observedAt: z.string().trim().max(100).optional(),
   brand: z.string().trim().max(100).optional(),
+  /** Only failures before the PPE's expected life */
+  premature: z.enum(['true']).optional(),
 });
 export type FailureListQuery = z.infer<typeof failureListQuery>;
 
@@ -66,6 +72,7 @@ export const failureBody = z.object({
   observedAt: optionalText(255),
   brand: optionalText(255),
   remarks: optionalText(2000),
+  suspectedCause: z.enum(FAILURE_CAUSES).nullish(),
 });
 export type FailureInput = z.infer<typeof failureBody>;
 
@@ -73,6 +80,7 @@ export const reviewBody = z.object({
   decision: z.enum(['approve', 'reject'], { errorMap: () => ({ message: 'Approve or reject the report' }) }),
   comment: z.string({ required_error: 'Add a comment for your decision' }).trim().min(3, 'Add a comment for your decision').max(2000),
   actionTaken: optionalText(2000),
+  confirmedCause: z.enum(FAILURE_CAUSES).nullish(),
 });
 export type ReviewInput = z.infer<typeof reviewBody>;
 
@@ -96,3 +104,11 @@ export const optionsQuery = z.object({
 export const allocationOptionsQuery = z.object({
   employeeId: z.string().uuid(),
 });
+
+export const prematureQuery = z.object({
+  groupBy: z.enum(PREMATURE_GROUPS).default('item'),
+  /** The analytics page's period: this month and the months before it */
+  months: z.coerce.number().int().min(1).max(36).default(12),
+  departmentId: z.string().uuid().optional(),
+});
+export type PrematureQuery = z.infer<typeof prematureQuery>;

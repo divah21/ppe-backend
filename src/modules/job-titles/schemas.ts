@@ -29,6 +29,8 @@ export const jobTitleBody = z.object({
   /** Job title whose matrix this one inherits; left out keeps the current one */
   ppeCategoryId: z.string().uuid('Choose a PPE category from the list').nullable().optional(),
   isActive: z.boolean().default(true),
+  /** Its people wear PPE out faster: failures are measured against the heavy-use replacement frequency */
+  heavyUse: z.boolean().optional(),
 });
 
 export const categoryMappingBody = z.object({

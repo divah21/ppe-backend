@@ -39,6 +39,7 @@ export const toJobTitle = (row: Row) => ({
   code: (row.code as string | null) ?? null,
   description: (row.description as string | null) ?? null,
   isActive: !!row.isActive,
+  heavyUse: !!row.heavyUse,
   sectionId: row.sectionId as string,
   section: row.section ? { id: row.section.id as string, name: row.section.name as string } : null,
   departmentId: (row.section?.departmentId as string | undefined) ?? null,
