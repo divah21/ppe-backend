@@ -90,12 +90,18 @@ const kpis = async (auth: AuthContext, scope: Scope, period: DashboardQuery['per
   const [[requests], [issued], [renewals], [people], low, stock, budget] = await Promise.all([
     select<{ awaiting: string; open: string; fulfilled: string }>(
       `SELECT
-         COUNT(*) FILTER (WHERE r.status::text IN (:actionStatuses)) AS awaiting,
+         COUNT(*) FILTER (WHERE r.status::text IN (:actionStatuses) AND r.employee_id IS DISTINCT FROM :me) AS awaiting,
          COUNT(*) FILTER (WHERE r.status::text NOT IN (:closed)) AS open,
          COUNT(*) FILTER (WHERE r.status::text = 'fulfilled' AND r.fulfilled_date >= date_trunc(:period, NOW())) AS fulfilled
        ${REQUESTS_FROM}
        WHERE ${rs.sql}`,
-      { ...rs.replacements, actionStatuses: awaitingRole(auth.role).length ? awaitingRole(auth.role) : ['none'], closed: CLOSED_REQUEST_STATUSES, period }
+      {
+        ...rs.replacements,
+        actionStatuses: awaitingRole(auth.role).length ? awaitingRole(auth.role) : ['none'],
+        me: auth.employeeId,
+        closed: CLOSED_REQUEST_STATUSES,
+        period,
+      }
     ),
     // Issued and spent under the scope at issue time
     select<{ issued: string; spend: string }>(
@@ -262,7 +268,7 @@ export const dashboardSummary = async (auth: AuthContext, q: DashboardQuery) => 
     renewalsTop(scope),
     scopeLabel(scope),
     select<{ start: Date }>(`SELECT date_trunc(:period, NOW()) AS start`, { period: q.period }),
-    actionQueue(scope, awaitingRole(role)),
+    actionQueue(scope, awaitingRole(role), auth.employeeId),
     // Only roles without a failures or forecast panel show the latest requests
     !SEES_FAILURES.has(role) && !SEES_FORECAST.has(role) ? recentRequests(scope) : [],
     SEES_FAILURES.has(role) ? failurePanel(scope) : null,

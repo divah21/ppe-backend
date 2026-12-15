@@ -5,7 +5,7 @@ import { AppError, conflict, forbidden, notFound } from '../../core/errors';
 import { requestScope } from './policy';
 import type { FulfilInput } from './schemas';
 import { STATUS_LABEL, lockRequest, requestNumber, type Transition } from './service';
-import { FULFILLABLE, FULFILLERS, type RequestStatus } from './workflow';
+import { FULFILLABLE, FULFILLERS, OWN_REFUSAL, isOwnRequest, type RequestStatus } from './workflow';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const { deductStock } = require('../../../helpers/stock_helper') as {
@@ -50,6 +50,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
   inTransaction<FulfilResult>(async (t) => {
     if (auth.role !== ROLES.ADMIN && !FULFILLERS.includes(auth.role)) throw forbidden();
     const request = await lockRequest(auth, id, t);
+    if (isOwnRequest(auth, request.employeeId)) throw forbidden(OWN_REFUSAL);
     const from = request.status as RequestStatus;
     if (!FULFILLABLE.includes(from)) {
       throw new AppError('INVALID_TRANSITION', `This request is ${STATUS_LABEL[from].toLowerCase()} and cannot be issued`);

@@ -7,6 +7,10 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
  *                                                                                   \-> partially-fulfilled (until all issued)
  *   sheq-review and dept-rep-review are kept for rows already in those stages; both approve to hod-review.
  *   Any stage before approved can be rejected by its approvers; pending can be cancelled by its requester.
+ *
+ * Nobody approves, rejects or issues a request for their own employee record. A section rep's own
+ * request skips the section rep stage and an HOD's own request skips the HOD stage (HODs manage the
+ * department, so Stores is the independent check); other roles wait for a colleague or an admin.
  */
 
 export const REQUEST_STATUSES = [
@@ -70,21 +74,34 @@ export const IN_APPROVAL: RequestStatus[] = ['pending', 'sheq-review', 'dept-rep
 export const OPEN: RequestStatus[] = [...IN_APPROVAL, ...FULFILLABLE];
 export const TERMINAL: RequestStatus[] = ['fulfilled', 'rejected', 'cancelled'];
 
+/** Recorded as the comment of a stage skipped because the request is its approver's own. */
+export const OWN_REQUEST_NOTE: Partial<Record<StageKey, string>> = {
+  sectionRep: 'Section rep’s own request',
+  hod: 'HOD’s own request',
+};
+
 const can = (auth: AuthContext, roles: readonly Role[] | undefined) =>
   !!roles && (auth.role === ROLES.ADMIN || roles.includes(auth.role));
+
+export const OWN_REFUSAL = 'This is your own PPE, so another approver must decide or issue it';
+
+/** The request (or allocation) is for the caller's own employee record. */
+export const isOwnRequest = (auth: Pick<AuthContext, 'employeeId'>, employeeId: unknown) =>
+  !!auth.employeeId && employeeId === auth.employeeId;
 
 /** Actions the caller may take on a request that is already within their scope. */
 export const allowedActions = (
   auth: AuthContext,
-  request: { status: RequestStatus; requestedById: string }
+  request: { status: RequestStatus; requestedById: string; employeeId: string | null }
 ): RequestAction[] => {
   const actions: RequestAction[] = [];
-  if (can(auth, APPROVE[request.status]?.roles)) actions.push('approve');
-  if (can(auth, REJECT[request.status])) actions.push('reject');
+  const own = isOwnRequest(auth, request.employeeId);
+  if (!own && can(auth, APPROVE[request.status]?.roles)) actions.push('approve');
+  if (!own && can(auth, REJECT[request.status])) actions.push('reject');
   if (request.status === 'pending' && (auth.role === ROLES.ADMIN || (auth.role === ROLES.SECTION_REP && request.requestedById === auth.userId))) {
     actions.push('cancel');
   }
-  if (FULFILLABLE.includes(request.status) && can(auth, FULFILLERS)) actions.push('fulfil');
+  if (!own && FULFILLABLE.includes(request.status) && can(auth, FULFILLERS)) actions.push('fulfil');
   return actions;
 };
 

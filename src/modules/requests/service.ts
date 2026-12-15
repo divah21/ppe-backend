@@ -13,7 +13,10 @@ import {
   STAGES,
   TERMINAL,
   VIEWS,
+  OWN_REFUSAL,
+  OWN_REQUEST_NOTE,
   allowedActions,
+  isOwnRequest,
   viewStatuses,
   type RequestStatus,
   type RequestType,
@@ -131,7 +134,9 @@ export const toRequestSummary = (r: Row, auth: AuthContext) => {
     updatedAt: r.updatedAt as Date,
     stageSince: since,
     waitingDays: since ? Math.max(0, Math.floor((Date.now() - since.getTime()) / DAY_MS)) : null,
-    allowedActions: allowedActions(auth, { status: r.status, requestedById: r.requestedById }),
+    /** For the caller's own employee record: someone else approves and issues it */
+    ownRequest: isOwnRequest(auth, r.employeeId),
+    allowedActions: allowedActions(auth, { status: r.status, requestedById: r.requestedById, employeeId: r.employeeId ?? null }),
   };
 };
 export type RequestSummary = ReturnType<typeof toRequestSummary>;
@@ -167,9 +172,15 @@ const baseWhere = (auth: AuthContext, q: RequestCountsQuery): WhereOptions[] => 
   return where;
 };
 
+/** Requests waiting on the caller never include their own, which someone else must act on. */
+const notOwnSql = (auth: AuthContext) =>
+  auth.employeeId ? ` AND "Request"."employee_id" IS DISTINCT FROM ${sequelize.escape(auth.employeeId)}` : '';
+
 const withView = (auth: AuthContext, where: WhereOptions[], view: View): WhereOptions => {
   const statuses = viewStatuses(view, auth.role);
-  return { [Op.and]: statuses ? [...where, { status: { [Op.in]: statuses } }] : where };
+  const parts = statuses ? [...where, { status: { [Op.in]: statuses } }] : [...where];
+  if (view === 'mine' && auth.employeeId) parts.push(literal(`TRUE${notOwnSql(auth)}`));
+  return { [Op.and]: parts };
 };
 
 export const listRequests = async (auth: AuthContext, q: RequestListQuery) => {
@@ -196,7 +207,8 @@ export const countRequests = async (auth: AuthContext, q: RequestCountsQuery) =>
     const statuses = viewStatuses(view, auth.role);
     if (!statuses) return 'COUNT(*)';
     if (statuses.length === 0) return '0';
-    return `COUNT(*) FILTER (WHERE "Request"."status" IN (${statuses.map((st) => sequelize.escape(st)).join(', ')}))`;
+    const own = view === 'mine' ? notOwnSql(auth) : '';
+    return `COUNT(*) FILTER (WHERE "Request"."status" IN (${statuses.map((st) => sequelize.escape(st)).join(', ')})${own})`;
   };
   const row = (await models.Request.findOne({
     where: { [Op.and]: baseWhere(auth, q) },
@@ -220,7 +232,10 @@ export const requestSummary = async (auth: AuthContext, q: RequestCountsQuery) =
       [literal(`COUNT(*) FILTER (WHERE ${isOpen} AND "Request"."created_at" < NOW() - make_interval(days => ${STALE_DAYS}))`), 'stale'],
       [literal(`COALESCE(SUM(${ESTIMATED_COST_SQL}) FILTER (WHERE ${isOpen}), 0)`), 'openValue'],
       [literal(`COUNT(*) FILTER (WHERE "Request"."status" = 'fulfilled' AND "Request"."fulfilled_date" >= date_trunc('month', NOW()))`), 'issuedThisMonth'],
-      [literal(mine.length ? `COUNT(*) FILTER (WHERE "Request"."status" IN (${mine.map((st) => sequelize.escape(st)).join(', ')}))` : '0'), 'mine'],
+      [
+        literal(mine.length ? `COUNT(*) FILTER (WHERE "Request"."status" IN (${mine.map((st) => sequelize.escape(st)).join(', ')})${notOwnSql(auth)})` : '0'),
+        'mine',
+      ],
     ],
     include: [{ ...employeeInclude(), attributes: [], include: [] }],
     raw: true,
@@ -448,6 +463,7 @@ const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Pla
       input.items.map((i) => ({ requestId: request.id, ppeItemId: i.ppeItemId, quantity: i.quantity, size: i.size, reason: i.reason })),
       { transaction: t }
     );
+    await skipOwnStages(t, request);
     return request.id as string;
   };
   return outer ? insert(outer) : inTransaction(insert);
@@ -517,6 +533,47 @@ export const raiseTransferRequest = async (
   return insertRequest(auth, { requestType: 'new', comment: TRANSFER_REASON, items }, placed, t);
 };
 
+/**
+ * Moves a request past stages whose approver it belongs to: a section rep's own request skips the
+ * section rep, an HOD's own request skips the HOD. The skipped stage is stamped with the time and a
+ * note and no approver, so the timeline shows why. Call inside the transaction that set the status.
+ */
+export const skipOwnStages = async (t: Transaction | undefined, request: Row) => {
+  if (!request.employeeId || (request.status !== 'pending' && request.status !== 'hod-review')) return;
+  const accounts = await models.User.findAll({
+    where: { employeeId: request.employeeId, isActive: { [Op.ne]: false } },
+    attributes: ['id', 'sectionId', 'departmentId'],
+    include: [{ model: models.Role, as: 'role', attributes: ['name'] }],
+    transaction: t,
+  });
+  // Whoever raised it, the section rep cannot be the independent check on their own PPE
+  const ownRep = accounts.some((u) => u.role?.name === ROLES.SECTION_REP && (!u.sectionId || u.sectionId === request.sectionId));
+  const ownHod = accounts.some((u) => u.role?.name === ROLES.HOD && (!u.departmentId || u.departmentId === request.departmentId));
+  const changes: Record<string, unknown> = {};
+  const skip = (key: 'sectionRep' | 'hod', next: RequestStatus) => {
+    const stage = STAGES[key];
+    Object.assign(changes, { status: next, [stage.date]: new Date(), [stage.approver]: null, [stage.comment]: OWN_REQUEST_NOTE[key] });
+  };
+  if (request.status === 'pending' && ownRep) skip('sectionRep', 'hod-review');
+  if ((changes.status ?? request.status) === 'hod-review' && ownHod) skip('hod', 'stores-review');
+  if (changes.status) await request.update(changes, { transaction: t });
+};
+
+/**
+ * Applies skipOwnStages to open requests that were already waiting on their own approver before
+ * the rule existed. Cheap and idempotent, so it runs at startup.
+ */
+export const skipOwnStagesBackfill = async () => {
+  const waiting = await models.Request.findAll({
+    where: {
+      status: ['pending', 'hod-review'],
+      employeeId: { [Op.in]: literal(`(SELECT employee_id FROM users WHERE employee_id IS NOT NULL AND is_active IS NOT FALSE)`) },
+    },
+  });
+  for (const r of waiting) await inTransaction((t) => skipOwnStages(t, r));
+  return waiting.length;
+};
+
 /** Loads the request inside the caller's scope and locks it for the rest of the transaction. */
 export const lockRequest = async (auth: AuthContext, id: string, t: Transaction) => {
   const row = await models.Request.findOne({
@@ -546,12 +603,14 @@ export const approveRequest = (auth: AuthContext, id: string, comment: string | 
     const step = APPROVE[from];
     if (!step) throw notNow(from, 'approved');
     if (!isAllowed(auth, step.roles)) throw forbidden('You cannot approve a request at this stage');
+    if (isOwnRequest(auth, row.employeeId)) throw forbidden(OWN_REFUSAL);
     const stage = STAGES[step.stage];
     await row.update(
       { status: step.next, [stage.date]: new Date(), [stage.approver]: auth.userId, [stage.comment]: comment },
       { transaction: t }
     );
-    return { from, to: step.next };
+    await skipOwnStages(t, row);
+    return { from, to: row.status as RequestStatus };
   });
 
 export const rejectRequest = (auth: AuthContext, id: string, reason: string) =>
@@ -561,6 +620,7 @@ export const rejectRequest = (auth: AuthContext, id: string, reason: string) =>
     const roles = REJECT[from];
     if (!roles) throw notNow(from, 'rejected');
     if (!isAllowed(auth, roles)) throw forbidden('You cannot reject a request at this stage');
+    if (isOwnRequest(auth, row.employeeId)) throw forbidden(OWN_REFUSAL);
     await row.update(
       { status: 'rejected', rejectionReason: reason, rejectedById: auth.userId, rejectedAt: new Date() },
       { transaction: t }

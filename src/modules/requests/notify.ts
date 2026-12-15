@@ -151,3 +151,9 @@ export const notifyIssued = (requestId: string, issued: IssuedLine[], outstandin
       for (const res of results) if (res.status === 'rejected') logger.error({ err: res.reason, label: 'issued' }, 'Request notification failed');
     });
   });
+
+/** Emails whoever approves the request next, when it has just reached their stage. */
+export const notifyNextApprovers = (id: string, status: string, actorId: string) => {
+  if (status === 'hod-review') notifyHods(id);
+  if (status === 'stores-review') notifyStores(id, actorId);
+};

@@ -10,6 +10,7 @@ const db = require('../../database/db');
 const { sendBudgetThresholdWarning, sendLowStockAlert, sendPPEReadyForCollection, sendPartiallyFulfilledEmail, sendRequestProcessedEmail, escapeHtml, toEmailRecipient } = require('../../helpers/email_helper');
 const { buildAllocationExcel, buildAllocationPdf } = require('../../helpers/allocation_report_helper');
 const { deductStock, restoreStock } = require('../../helpers/stock_helper');
+const { refuseOwnRequest } = require('../../middlewares/own_request_middleware');
 
 /**
  * @route   GET /api/v1/allocations/summaries
@@ -716,6 +717,7 @@ router.post(
   '/fulfill/:requestId',
   authenticate,
   requireRole('stores', 'admin'),
+  refuseOwnRequest,
   auditLog('CREATE', 'Allocation'),
   async (req, res, next) => {
     const transaction = await db.sequelize.transaction();

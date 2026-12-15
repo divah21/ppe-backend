@@ -5,7 +5,7 @@ import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
 import { employeeEligibility, requestCatalogue, searchEmployees } from './eligibility';
 import { fulfilRequest, stockOptions, substituteOptions } from './fulfil';
-import { notifyHods, notifyIssued, notifyRejected, notifyStores } from './notify';
+import { notifyIssued, notifyNextApprovers, notifyRejected } from './notify';
 import {
   approveBody,
   cancelBody,
@@ -97,7 +97,10 @@ router.post(
     const auth = getAuth(req);
     const id = await createRequest(auth, parse(createRequestBody, req.body));
     await audit(req, 'REQUEST_CREATED', 'Request', id);
-    return ok(res, await getRequest(auth, id), 201);
+    const created = await getRequest(auth, id);
+    // An own request may already be past the section rep
+    notifyNextApprovers(id, created.status, auth.userId);
+    return ok(res, created, 201);
   })
 );
 
@@ -109,8 +112,7 @@ router.post(
     const { comment } = parse(approveBody, req.body);
     const step = await approveRequest(auth, id, comment);
     await audit(req, 'REQUEST_APPROVED', 'Request', id, { ...step, comment });
-    if (step.to === 'hod-review') notifyHods(id);
-    if (step.to === 'stores-review') notifyStores(id, auth.userId);
+    notifyNextApprovers(id, step.to, auth.userId);
     return ok(res, await getRequest(auth, id));
   })
 );

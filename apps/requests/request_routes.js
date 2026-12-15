@@ -8,6 +8,9 @@ const { auditLog } = require('../../middlewares/audit_middleware');
 const { Op } = require('sequelize');
 const { sequelize } = require('../../database/db');
 const { deductStock } = require('../../helpers/stock_helper');
+
+const { refuseOwnRequest } = require('../../middlewares/own_request_middleware');
+const { skipOwnStages } = require('../../src/modules/requests/service');
 const { 
   sendRequestSubmittedToHOD, 
   sendRequestApprovedToStores, 
@@ -462,6 +465,8 @@ router.post('/', authenticate, authorize(['section-rep', 'admin']), auditLog('CR
         }, { transaction })
       )
     );
+    // A section rep's own request goes straight to the HOD, as in v2
+    await skipOwnStages(transaction, request);
 
     await transaction.commit();
 
@@ -507,7 +512,7 @@ router.post('/', authenticate, authorize(['section-rep', 'admin']), auditLog('CR
  * @desc    Section Rep approves their own request
  * @access  Private (Section Rep only)
  */
-router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { comment } = req.body;
     
@@ -566,6 +571,9 @@ router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', '
       sectionRepApproverId: req.user.id,
       sectionRepComment: comment
     });
+    // An HOD's own request goes on to Stores, as in v2
+    await skipOwnStages(undefined, request);
+    nextStatus = request.status;
 
     const updatedRequest = await Request.findByPk(request.id, {
       include: [
@@ -646,7 +654,7 @@ router.put('/:id/section-rep-approve', authenticate, authorize(['section-rep', '
  * @desc    Dept Rep approves request
  * @access  Private (Dept Rep only)
  */
-router.put('/:id/dept-rep-approve', authenticate, authorize(['department-rep', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/dept-rep-approve', authenticate, authorize(['department-rep', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { comment } = req.body;
     
@@ -705,7 +713,7 @@ router.put('/:id/dept-rep-approve', authenticate, authorize(['department-rep', '
  * @desc    HOD approves request
  * @access  Private (HOD only)
  */
-router.put('/:id/hod-approve', authenticate, authorize(['hod', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/hod-approve', authenticate, authorize(['hod', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { comment } = req.body;
     
@@ -802,7 +810,7 @@ router.put('/:id/hod-approve', authenticate, authorize(['hod', 'admin']), auditL
  * @desc    SHEQ Manager approves replacement request
  * @access  Private (SHEQ Manager only)
  */
-router.put('/:id/sheq-approve', authenticate, authorize(['sheq', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/sheq-approve', authenticate, authorize(['sheq', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { comment } = req.body;
     
@@ -860,7 +868,7 @@ router.put('/:id/sheq-approve', authenticate, authorize(['sheq', 'admin']), audi
  * @desc    Stores approves request
  * @access  Private (Stores only)
  */
-router.put('/:id/stores-approve', authenticate, authorize(['stores', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/stores-approve', authenticate, authorize(['stores', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { comment } = req.body;
     
@@ -930,7 +938,7 @@ const REJECTORS_BY_STATUS = {
  * @desc    Reject request (at any approval stage)
  * @access  Private (approver for the request's current stage, or Admin)
  */
-router.put('/:id/reject', authenticate, auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/reject', authenticate, refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   try {
     const { rejectionReason } = req.body;
     
@@ -1026,7 +1034,7 @@ router.put('/:id/reject', authenticate, auditLog('UPDATE', 'Request'), async (re
  * @desc    Fulfill approved request (create allocations)
  * @access  Private (Stores only)
  */
-router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), auditLog('UPDATE', 'Request'), async (req, res) => {
+router.put('/:id/fulfill', authenticate, authorize(['stores', 'admin']), refuseOwnRequest, auditLog('UPDATE', 'Request'), async (req, res) => {
   const transaction = await sequelize.transaction();
   
   try {

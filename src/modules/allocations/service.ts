@@ -2,7 +2,7 @@ import { Op, QueryTypes, col, fn, literal, where as sqlWhere, type Includeable, 
 import type { AuthContext } from '../../core/auth';
 import { localDay } from '../../core/dates';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
-import { AppError, notFound } from '../../core/errors';
+import { AppError, forbidden, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { scopeOf, type Scope } from '../../core/scope';
 import { allowedActions } from './policy';
@@ -24,6 +24,7 @@ const { deductStock, restoreStock } = require('../../../helpers/stock_helper') a
 
 const DAY_MS = 86_400_000;
 import { DEFAULT_FREQUENCY_MONTHS, awaitingRenewal, dueSql, newerHolding } from './rules';
+import { OWN_REFUSAL, isOwnRequest } from '../requests/workflow';
 
 const DUE = literal(dueSql('"Allocation"', '"ppeItem"'));
 
@@ -438,6 +439,7 @@ export const returnAllocation = async (auth: AuthContext, id: string, input: Ret
 export const renewAllocation = async (auth: AuthContext, id: string, input: RenewInput) => {
   const created = await inTransaction(async (t) => {
     const old = await lockAllocation(auth, id, t);
+    if (isOwnRequest(auth, old.employeeId)) throw forbidden(OWN_REFUSAL);
     if (old.status === 'not-required') {
       throw new AppError('INVALID_TRANSITION', 'This item is no longer required for the employee’s role, so it is not renewed');
     }

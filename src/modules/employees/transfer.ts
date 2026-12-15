@@ -5,7 +5,7 @@ import { models, sequelize, type Row } from '../../core/db';
 import { computeEligibility, type Eligibility } from '../matrix/service';
 import { HELD_STATUSES } from '../allocations/rules';
 import { sizeChoices } from '../requests/eligibility';
-import { requestNumber } from '../requests/service';
+import { requestNumber, skipOwnStages } from '../requests/service';
 import { CREATORS, IN_APPROVAL, OPEN, STAGES, type RequestStatus } from '../requests/workflow';
 
 /*
@@ -88,14 +88,19 @@ export const recordTransfer = async (
   let requestsRestarted = 0;
   let accountsMoved = 0;
   if (sectionChanged) {
+    const restarting = await models.Request.findAll({ where: { employeeId, status: RESTARTED }, attributes: ['id'], transaction: t });
     [requestsRestarted] = await models.Request.update(
       { status: 'pending', ...CLEARED_STAGES },
-      { where: { employeeId, status: RESTARTED }, transaction: t }
+      { where: { id: restarting.map((r) => r.id) }, transaction: t }
     );
     [requestsMoved] = await models.Request.update(
       { sectionId: to.sectionId, departmentId: toDept },
       { where: { employeeId, status: OPEN }, transaction: t }
     );
+    // A restarted request for a section rep or HOD skips their own stage again
+    if (restarting.length > 0) {
+      for (const r of await models.Request.findAll({ where: { id: restarting.map((x) => x.id) }, transaction: t })) await skipOwnStages(t, r);
+    }
   }
   if (opts.moveAccounts) {
     // The same accounts the preview listed
