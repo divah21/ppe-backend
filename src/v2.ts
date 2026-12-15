@@ -11,7 +11,7 @@ import { scheduleAnomalyRules } from './modules/anomalies/engine';
 import { scheduleAlerts } from './modules/notifications/alerts';
 import { ensureFailureContext } from './modules/failures/context';
 import { failInterruptedReports } from './modules/ai/service';
-import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureFailureAnalysis, ensureAnomalies, ensureAi, ensureMcpTokens, ensureStockLedger, ensureTransferSchema } from './core/schema';
+import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureEmailMutes, ensureFailureAnalysis, ensureAnomalies, ensureAi, ensureMcpTokens, ensureStockLedger, ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
@@ -71,6 +71,7 @@ export const prepareV2 = async () => {
   await ensureDepartmentStores();
   await ensureVisitors();
   await ensureNotifications();
+  await ensureEmailMutes();
   await ensureFailureAnalysis();
   await ensureFailureContext();
   await ensureAnomalies();

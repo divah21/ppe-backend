@@ -452,6 +452,17 @@ export const ensureNotifications = () =>
     CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
   `);
 
+/** Email kinds a user has switched off for themselves; the site-wide email settings still apply first. */
+export const ensureEmailMutes = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS email_mutes (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind VARCHAR(40) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, kind)
+    );
+  `);
+
 /*
  * Premature failure analysis: each report keeps how much of its expected life the PPE had used,
  * and where it came from (batch, job title, section) as it stood when it failed. Stock lines can be
