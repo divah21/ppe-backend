@@ -16,3 +16,6 @@ coverage/
 backups/
 dist/
 dist.new/
+
+# Deploy history kept on each server
+deploy/state/
