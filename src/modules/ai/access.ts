@@ -1,10 +1,10 @@
 import type { RequestHandler } from 'express';
-import { authenticate, getAuth, type AuthContext } from '../../core/auth';
+import { authenticate, getAuth, ROLES, type AuthContext } from '../../core/auth';
 import { forbidden } from '../../core/errors';
 import { requireFeature } from '../../core/features';
 
-/** Who may use Abi: anyone an admin has switched it on for; each role only reaches its own data */
-export const canUseAi = (auth: AuthContext) => !!auth.user.aiEnabled;
+/** Who may use Abi: admins always, anyone else an admin has switched it on for; each role only reaches its own data */
+export const canUseAi = (auth: Pick<AuthContext, 'role' | 'user'>) => auth.role === ROLES.ADMIN || !!auth.user.aiEnabled;
 
 export const aiUser: RequestHandler = (req, _res, next) =>
   next(canUseAi(getAuth(req)) ? undefined : forbidden('An admin has not switched Abi on for you'));

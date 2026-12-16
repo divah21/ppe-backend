@@ -67,13 +67,14 @@ export const assertCanAnswer = async (userId: string) => {
 /** Spend per person this month, for admins */
 export const usageByUser = () =>
   sequelize.query<{ user_id: string; name: string; ai_enabled: boolean; requests: string; cost: string }>(
-    `SELECT u.id AS user_id, COALESCE(e."firstName" || ' ' || e."lastName", u.username) AS name, u.ai_enabled,
+    `SELECT u.id AS user_id, COALESCE(e."firstName" || ' ' || e."lastName", u.username) AS name, u.ai_enabled OR r.name = 'admin' AS ai_enabled,
             COUNT(a.id) AS requests, COALESCE(SUM(a.cost_usd), 0) AS cost
        FROM users u
+       JOIN roles r ON r.id = u.role_id
        LEFT JOIN employees e ON e.id = u.employee_id
        LEFT JOIN ai_usage a ON a.user_id = u.id AND a.${MONTH}
-      WHERE u.ai_enabled OR a.id IS NOT NULL
-      GROUP BY u.id, e."firstName", e."lastName", u.username, u.ai_enabled
+      WHERE u.ai_enabled OR (r.name = 'admin' AND u.is_active) OR a.id IS NOT NULL
+      GROUP BY u.id, e."firstName", e."lastName", u.username, u.ai_enabled, r.name
       ORDER BY cost DESC, name`,
     { type: QueryTypes.SELECT },
   );
