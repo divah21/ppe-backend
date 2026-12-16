@@ -1,10 +1,10 @@
-import { Router, type Request, type RequestHandler } from 'express';
+import { Router } from 'express';
 import { audit } from '../../core/audit';
-import { AI_ROLES, ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
-import { conflict, forbidden } from '../../core/errors';
-import { requireFeature } from '../../core/features';
+import { ROLES, getAuth, requireRole } from '../../core/auth';
+import { conflict } from '../../core/errors';
 import { ok, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
+import { aiRoles, aiUser, canUseAi } from './access';
 import { aiConfigured } from './agent';
 import { toDocx, toPdf } from './render';
 import { chatBody, downloadQuery, reportBody } from './schemas';
@@ -12,17 +12,12 @@ import { chat, getReport, listReports, startReport } from './service';
 import { budgetStatus, usageByUser } from './usage';
 
 const router = Router();
-router.use(authenticate, requireFeature('aiAssistant'), requireRole(...AI_ROLES));
-
-/** An admin switches the assistant on per person, admins included */
-const hasAccess = (req: Request) => !!getAuth(req).user.aiEnabled;
-const aiUser: RequestHandler = (req, _res, next) =>
-  next(hasAccess(req) ? undefined : forbidden('An admin has not switched the AI assistant on for you'));
+router.use(...aiRoles);
 
 router.get(
   '/status',
   route(async (req, res) => {
-    ok(res, { enabled: hasAccess(req), configured: aiConfigured(), ...(await budgetStatus(getAuth(req).userId)) });
+    ok(res, { enabled: canUseAi(getAuth(req)), configured: aiConfigured(), ...(await budgetStatus(getAuth(req).userId)) });
   })
 );
 

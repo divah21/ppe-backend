@@ -204,11 +204,11 @@ export const removeMfa = (userId: string) =>
   });
 
 /** Ends every live session of an account without a second factor, for when the admin makes it required. */
+const WITHOUT_MFA = 'NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = s.user_id AND m.enabled_at IS NOT NULL)';
 export const revokeSessionsWithoutMfa = () =>
   sequelize.query(
-    `UPDATE auth_sessions s SET revoked_at = NOW()
-     WHERE s.revoked_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = s.user_id AND m.enabled_at IS NOT NULL)`
+    `UPDATE auth_sessions s SET revoked_at = NOW() WHERE s.revoked_at IS NULL AND ${WITHOUT_MFA};
+     UPDATE mcp_tokens s SET revoked_at = NOW() WHERE s.revoked_at IS NULL AND ${WITHOUT_MFA}`
   );
 
 export type ChallengeStage = 'verify' | 'enrol';

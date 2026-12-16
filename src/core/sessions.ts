@@ -10,8 +10,9 @@ import { sequelize } from './db';
  * old secret for a live session is treated as theft: the session is revoked.
  */
 
-const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
-const newSecret = () => randomBytes(32).toString('base64url');
+/** SHA-256 of a secret, as stored; also used for personal access tokens */
+export const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
+export const newSecret = (bytes = 32) => randomBytes(bytes).toString('base64url');
 
 /** Idempotent bootstrap, mirrored by migration 20261028000000-create-auth-sessions. */
 export const ensureSessionTable = () =>
@@ -160,12 +161,19 @@ export const revokeSession = (sessionId: string) =>
     replacements: { sessionId },
   });
 
-export const revokeUserSessions = (userId: string, exceptSessionId?: string) =>
-  sequelize.query(
+/** Ends a person's MCP access tokens; they are a credential like a session */
+export const revokeMcpTokens = (userId: string) =>
+  sequelize.query(`UPDATE mcp_tokens SET revoked_at = NOW() WHERE user_id = :userId AND revoked_at IS NULL`, { replacements: { userId } });
+
+/** Ends every session but the one given, and every MCP token, so a reset or deactivation cuts all access */
+export const revokeUserSessions = async (userId: string, exceptSessionId?: string) => {
+  await sequelize.query(
     `UPDATE auth_sessions SET revoked_at = NOW()
      WHERE user_id = :userId AND revoked_at IS NULL AND (CAST(:except AS UUID) IS NULL OR id <> CAST(:except AS UUID))`,
     { replacements: { userId, except: exceptSessionId ?? null } }
   );
+  await revokeMcpTokens(userId);
+};
 
 export const isSessionActive = async (sessionId: string) => {
   const rows = await sequelize.query(

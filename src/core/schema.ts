@@ -540,3 +540,19 @@ export const ensureAi = () =>
     );
     CREATE INDEX IF NOT EXISTS ai_reports_user_idx ON ai_reports (user_id, created_at DESC);
   `);
+
+/** Personal access tokens for MCP clients; only a hash is kept */
+export const ensureMcpTokens = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS mcp_tokens (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+      name VARCHAR(80) NOT NULL,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      prefix VARCHAR(16) NOT NULL,
+      last_used_at TIMESTAMPTZ,
+      revoked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id, created_at DESC);
+  `);
