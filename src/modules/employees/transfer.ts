@@ -115,6 +115,12 @@ export const recordTransfer = async (
     }
   }
 
+  // A move asked for from the old placement no longer applies
+  await sequelize.query(
+    `UPDATE move_requests SET status = 'cancelled', decided_by_id = :actor, decided_at = NOW(), decision_note = 'The employee was moved before this was decided'
+      WHERE employee_id = :employeeId AND status = 'pending'`,
+    { transaction: t, replacements: { employeeId, actor: opts.actorId ?? null } }
+  );
   await sequelize.query(
     `INSERT INTO employee_transfers (id, employee_id, from_section_id, to_section_id, from_department_id, to_department_id,
        from_job_title_id, to_job_title_id, from_cost_center_id, to_cost_center_id, requests_restarted, accounts_moved, changed_by_id)

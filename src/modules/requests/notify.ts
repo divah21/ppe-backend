@@ -23,7 +23,7 @@ const esc = (v: unknown) =>
 const APPROVAL_MAILS = new Set(['hod-review', 'stores-review']);
 
 /** Emails after the response is decided, if Admin > Settings allows; a failure is logged and never reaches the caller. */
-const send = (label: string, fn: () => Promise<unknown>) => {
+export const send = (label: string, fn: () => Promise<unknown>) => {
   if (config.env === 'test') return;
   setImmediate(() => {
     (async () => {

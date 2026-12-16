@@ -145,3 +145,21 @@ export const exitBody = z.object({
 });
 
 export const transcriptQuery = z.object({ format: z.enum(['json', 'xlsx', 'pdf']).default('json') });
+
+const moveNote = z.string().trim().max(500).optional().transform((v) => v || undefined);
+
+export const moveBody = z.object({
+  sectionId: z.string().uuid('Choose a section'),
+  jobTitleId: optionalId,
+  note: moveNote,
+});
+export type MoveInput = z.infer<typeof moveBody>;
+
+export const moveDecisionBody = z.object({ jobTitleId: optionalId, note: moveNote });
+export type MoveDecision = z.infer<typeof moveDecisionBody>;
+
+export const moveListQuery = z.object({
+  status: z.enum(['pending', 'accepted', 'declined', 'cancelled', 'all']).default('pending'),
+  employeeId: z.string().uuid().optional(),
+});
+export type MoveListQuery = z.infer<typeof moveListQuery>;
