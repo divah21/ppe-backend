@@ -10,12 +10,8 @@ import { settingValue } from '../settings/service';
 import { lowSql } from '../stock/service';
 import { isEnabled } from '../../core/features';
 import { storeLowSql } from '../department-stock/service';
-import { inApp, notify, userIdsWithRole } from './store';
+import { NAMES_SHOWN, inApp, listed, notify, userIdsWithRole } from './store';
 
-const NAMES_SHOWN = 5;
-
-const listed = (names: string[], total: number) =>
-  `${names.slice(0, NAMES_SHOWN).join(', ')}${total > NAMES_SHOWN ? ` and ${total - NAMES_SHOWN} more` : ''}`;
 const lines = (n: number) => `${n} ${n === 1 ? 'line is' : 'lines are'}`;
 // Line count, items and the first few item names, from rows joined to ppe_items as p
 const LOW_TOTALS = `COUNT(*)::int AS total, COUNT(DISTINCT p.name)::int AS items, (ARRAY_AGG(DISTINCT p.name ORDER BY p.name))[1:${NAMES_SHOWN}] AS names`;

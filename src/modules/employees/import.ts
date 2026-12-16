@@ -6,7 +6,7 @@ import { importRow, type ImportRow } from './schemas';
 import { localToday, onboardEmployees } from './service';
 import { placementChanged, placementOf, recordTransfer, requiredItemIds, retireNotRequired } from './transfer';
 import { ROLES } from '../../core/auth';
-import { inApp, notify, userIdsWithRole } from '../notifications/store';
+import { inApp, listed, notify, userIdsWithRole } from '../notifications/store';
 import { closeOnExit } from './lifecycle';
 
 export interface ImportIssue {
@@ -241,6 +241,8 @@ export const importEmployees = async (
   }
 
   const unreturned = { leavers: 0, items: 0 };
+  // Receiving department -> the people HR moved into it, for one notice per department
+  const arrivals = new Map<string, string[]>();
   const imported = await inTransaction(async (t) => {
     const { errors, warnings, planned, skipped, sectionDepartment } = await run(t);
     if (errors.length > 0) {
@@ -292,11 +294,37 @@ export const importEmployees = async (
       }
       const moved = await recordTransfer(t, row.id, from, placementOf(row), { actorId, departments: sectionDepartment });
       if (moved) itemsNotRequired += await retireNotRequired(t, row.id, { onlyItemIds: before });
+      const still = row.isActive && row.employmentStatus !== 'EXITED';
+      const into = moved?.departmentChanged && still ? sectionDepartment.get(row.sectionId as string) : null;
+      if (into) arrivals.set(into, [...(arrivals.get(into) ?? []), `${row.firstName} ${row.lastName} (${row.worksNumber})`]);
     }
     return { dryRun: false, valid: true, total: rows.length, ...counts(planned), itemsNotRequired, exited, skipped, errors: [] as ImportIssue[], warnings };
   });
   if (unreturned.items > 0) inApp(() => noticeImportLeavers(actorId, unreturned));
+  if (arrivals.size > 0) inApp(() => noticeImportArrivals(actorId, arrivals));
   return imported;
+};
+
+/** One notice per receiving department rather than one per person moved. */
+const noticeImportArrivals = async (actorId: string | null, arrivals: Map<string, string[]>) => {
+  const departments = await models.Department.findAll({ where: { id: [...arrivals.keys()] }, attributes: ['id', 'name'] });
+  await Promise.all(
+    departments.map(async (d) => {
+      const people = arrivals.get(d.id as string)!;
+      return notify(
+        await userIdsWithRole([ROLES.HOD, ROLES.DEPARTMENT_REP], { departmentId: d.id as string }),
+        {
+          type: 'employee.transferred',
+          title: `HR import: ${people.length} ${people.length === 1 ? 'person' : 'people'} moved into ${d.name}`,
+          body: `${listed(people)}. Check their PPE against the new matrix.`,
+          link: `/v2/employees?departmentId=${d.id}`,
+          entityType: 'Department',
+          entityId: d.id as string,
+        },
+        actorId
+      );
+    })
+  );
 };
 
 /** One notice per import rather than one per leaver. */

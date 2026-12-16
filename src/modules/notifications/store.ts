@@ -19,6 +19,12 @@ export const inApp = (fn: () => Promise<unknown>) => {
   })().catch((err) => logger.error({ err }, 'In-app notification failed'));
 };
 
+export const NAMES_SHOWN = 5;
+
+/** The first few names, then how many more, for a notice body. */
+export const listed = (names: string[], total = names.length) =>
+  `${names.slice(0, NAMES_SHOWN).join(', ')}${total > NAMES_SHOWN ? ` and ${total - NAMES_SHOWN} more` : ''}`;
+
 /**
  * Writes one notice per person, skipping whoever caused it. With once, skips people who already had
  * a notice of this type about the same thing since the start of the day or month, so digests and
