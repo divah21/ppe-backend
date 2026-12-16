@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sequelize } from '../src/core/db';
@@ -195,5 +196,32 @@ describe('dashboard consistency', () => {
     const d = (await rep.get(URL)).body.data;
     expect(d.kpis.spendThisPeriod).toBe(21);
     expect(d.spendBreakdown.rows).toEqual([{ id: null, name: w.category, amount: 21 }]);
+  });
+
+  it('names visitor spend that has no host section, so the chart always has a label', async () => {
+    const org = await w.fx.org();
+    const visitorId = randomUUID();
+    await sequelize.query(`INSERT INTO visitors (id, name, department_id) VALUES (:id, 'Dashboard Visitor', :departmentId)`, {
+      replacements: { id: visitorId, departmentId: org.department.id },
+    });
+    await w.fx.make('Allocation', {
+      visitorId,
+      departmentId: org.department.id,
+      ppeItemId: w.items.required.id,
+      issuedById: w.users.stores.id,
+      quantity: 1,
+      issueDate: new Date(),
+      unitCost: 6,
+      totalCost: 6,
+      status: 'active',
+    });
+    try {
+      const hod = await w.agent(await w.fx.user('hod', { departmentId: org.department.id }));
+      const d = (await hod.get(URL)).body.data;
+      expect(d.spendBreakdown).toEqual({ groupBy: 'section', rows: [{ id: null, name: 'Visitor issues', amount: 6 }] });
+    } finally {
+      // No Visitor model for the fixtures to track; the allocation's link is set null and fx.cleanup removes it
+      await sequelize.query(`DELETE FROM visitors WHERE id = :id`, { replacements: { id: visitorId } });
+    }
   });
 });
