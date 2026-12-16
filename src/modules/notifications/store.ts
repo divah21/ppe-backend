@@ -58,7 +58,6 @@ export const notify = async (userIds: Array<string | null | undefined>, notice: 
   }
 };
 
-/** Active users with any of these roles, optionally narrowed to a section or department. */
 /** Marks notices about things that no longer need anyone's action as read, e.g. approvals once decided. */
 export const settleNotices = async (type: string, entityIds: string[], transaction?: Transaction) => {
   if (entityIds.length === 0) return;
@@ -67,6 +66,8 @@ export const settleNotices = async (type: string, entityIds: string[], transacti
     transaction,
   });
 };
+
+/** Active users with any of these roles, optionally narrowed to a section or department. */
 
 export const userIdsWithRole = async (role: string | string[], where: { sectionId?: string | null; departmentId?: string | null } = {}) => {
   const scope = Object.fromEntries(Object.entries(where).filter(([, v]) => v !== undefined));

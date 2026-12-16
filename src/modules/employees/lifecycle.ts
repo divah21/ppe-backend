@@ -24,13 +24,11 @@ export const closeOnExit = async (t: Transaction, employeeId: string, input: Exi
       WHERE employee_id = :employeeId AND status = 'pending'`,
     { transaction: t, replacements: { employeeId, actorId } }
   );
-  const open = { employeeId, status: { [Op.notIn]: TERMINAL } };
-  const cancelledIds = (await models.Request.findAll({ attributes: ['id'], where: open, transaction: t })).map((r) => r.id as string);
-  const [cancelledRequests] = await models.Request.update(
+  const [cancelledRequests, cancelled] = await models.Request.update(
     { status: 'cancelled', rejectionReason: 'Employee left the company', rejectedById: actorId, rejectedAt: new Date() },
-    { where: open, transaction: t }
+    { where: { employeeId, status: { [Op.notIn]: TERMINAL } }, returning: ['id'], transaction: t }
   );
-  await settleNotices('request.approval', cancelledIds, t);
+  await settleNotices('request.approval', cancelled.map((r) => r.id as string), t);
   // Nothing is replaced for someone who left; the reports stay as a record
   await models.FailureReport.update(
     { status: 'resolved', actionTaken: 'Closed: the employee left the company' },

@@ -21,6 +21,8 @@ const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const APPROVAL_MAILS = new Set(['hod-review', 'stores-review']);
+/** Stages whose approvers get an in-app notice. */
+const NOTICED_STAGES = ['pending', 'hod-review', 'stores-review'];
 
 /** Emails after the response is decided, if Admin > Settings allows; a failure is logged and never reaches the caller. */
 export const send = (label: string, fn: () => Promise<unknown>) => {
@@ -202,7 +204,7 @@ export const notifyNextApprovers = (id: string, status: string, actorId: string)
   if (status === 'hod-review') notifyHods(id);
   else if (status === 'stores-review') notifyStores(id, actorId);
   void settleApprovals(id).then(() => {
-    if (!['pending', 'hod-review', 'stores-review'].includes(status)) return;
+    if (!NOTICED_STAGES.includes(status)) return;
     inApp(async () => {
       const r = await loadRequest(id);
       // Already approved or cancelled again: a notice now would never be settled
