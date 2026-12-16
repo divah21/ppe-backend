@@ -375,6 +375,8 @@ export const ensureDepartmentStores = () =>
       );
       CREATE UNIQUE INDEX IF NOT EXISTS department_stocks_variant ON department_stocks
         (location_id, ppe_item_id, LOWER(COALESCE(size, '')), LOWER(COALESCE(color, '')), LOWER(COALESCE(gender, '')));
+      -- At or below its minimum a line raises the daily low-stock alert; no minimum, no alert
+      ALTER TABLE department_stocks ADD COLUMN IF NOT EXISTS min_level INTEGER CHECK (min_level >= 0);
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT 'INDIVIDUAL';
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS target_location_id UUID REFERENCES stock_locations(id);
       ALTER TABLE allocations ADD COLUMN IF NOT EXISTS department_stock_id UUID REFERENCES department_stocks(id) ON DELETE SET NULL;

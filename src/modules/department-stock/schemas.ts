@@ -15,6 +15,7 @@ const quantity = z.coerce.number().int('Enter a whole number').min(1, 'Enter at 
 export const storeListQuery = listQuery(['name'], {
   departmentId: z.string().uuid().optional(),
   inStock: z.enum(['true', 'false']).optional(),
+  lowStock: z.enum(['true']).optional(),
 });
 export type StoreListQuery = z.infer<typeof storeListQuery>;
 
@@ -57,3 +58,9 @@ export type StoreAdjustInput = z.infer<typeof adjustBody>;
 
 export const returnBody = z.object({ quantity, note: optionalText(500) });
 export type StoreReturnInput = z.infer<typeof returnBody>;
+
+/** null clears the minimum, which also stops the line's low-stock alerts */
+export const minLevelBody = z.object({
+  minLevel: z.coerce.number().int('Enter a whole number').min(0, 'Enter 0 or more').max(10_000, 'Enter 10,000 or fewer').nullable(),
+});
+export type StoreMinLevelInput = z.infer<typeof minLevelBody>;
