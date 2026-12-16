@@ -284,6 +284,8 @@ export const CATALOG: readonly SettingCategory[] = [
     description: 'Switch features on for this site. Everything here starts off, so the site works as before until you turn a feature on.',
     settings: [
       ...Object.entries(FEATURES).map(([key, meta]) => bool(key, meta, false)),
+      int('aiUserMonthlyBudget', { label: 'AI budget per person', description: 'Most each AI user can spend in a calendar month' }, 5, 1, 1000, 'USD'),
+      int('aiSiteMonthlyBudget', { label: 'AI budget for the site', description: 'Most all AI users together can spend in a calendar month' }, 50, 1, 100_000, 'USD'),
     ],
   },
   {

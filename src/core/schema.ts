@@ -507,3 +507,36 @@ export const ensureAnomalies = () =>
     );
     CREATE INDEX IF NOT EXISTS anomaly_flags_status_idx ON anomaly_flags (status, last_seen_at DESC);
   `);
+
+/** Who may use the AI assistant, what it has cost each month, and the reports it wrote */
+export const ensureAi = () =>
+  sequelize.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      kind VARCHAR(20) NOT NULL,
+      model VARCHAR(60) NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      cost_usd NUMERIC(10, 4) NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS ai_usage_user_month_idx ON ai_usage (user_id, created_at);
+    CREATE INDEX IF NOT EXISTS ai_usage_month_idx ON ai_usage (created_at);
+    CREATE TABLE IF NOT EXISTS ai_reports (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      template VARCHAR(40) NOT NULL,
+      title VARCHAR(200) NOT NULL,
+      period_from DATE,
+      period_to DATE,
+      status VARCHAR(10) NOT NULL DEFAULT 'writing',
+      error TEXT,
+      markdown TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS ai_reports_user_idx ON ai_reports (user_id, created_at DESC);
+  `);
