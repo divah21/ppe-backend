@@ -13,6 +13,7 @@ type MovementRow = {
   unit_cost: string | null;
   reason: string | null;
   stock_id: string | null;
+  main_line: boolean;
   size: string | null;
   request_id: string | null;
   location_name: string | null;
@@ -27,7 +28,7 @@ type MovementRow = {
 // The store is the line's own label until department stores take over location_id.
 // Who received an issue: the allocation's employee, else the request's employee or visitor
 const SELECT = `
-  SELECT COUNT(*) OVER () AS total, m.id, m.type, m.created_at, m.quantity, m.balance, m.unit_cost, m.reason, m.stock_id, m.size, m.request_id,
+  SELECT COUNT(*) OVER () AS total, m.id, m.type, m.created_at, m.quantity, m.balance, m.unit_cost, m.reason, m.stock_id, s.id IS NOT NULL AS main_line, m.size, m.request_id,
          COALESCE(s.location, loc.name) AS location_name, p.id AS item_id, p.name AS item_name, p.item_code, u.username AS who,
          COALESCE(NULLIF(concat_ws(' ', e."firstName", e."lastName", '(' || e."worksNumber" || ')'), ''), r.visitor_name) AS person
   FROM stock_movements m
@@ -49,7 +50,8 @@ const toMovement = (r: MovementRow) => ({
   by: r.who,
   person: r.person,
   note: r.reason,
-  stockId: r.stock_id,
+  // Department store lines have no stock page
+  stockId: r.main_line ? r.stock_id : null,
   size: r.size,
   requestId: r.request_id,
   location: r.location_name,

@@ -88,6 +88,11 @@ export const createRequestWorld = async () => {
     await sequelize.query(`DELETE FROM allocations WHERE employee_id IN (:ids) OR request_id IN (${mine})`, { replacements });
     await sequelize.query(`DELETE FROM request_items WHERE request_id IN (${mine})`, { replacements });
     await sequelize.query(`DELETE FROM requests WHERE id IN (${mine})`, { replacements });
+    // Department stores the tests opened
+    const stores = `SELECT id FROM stock_locations WHERE department_id IN (:departments)`;
+    const departments = { departments: [a.department.id, b.department.id] };
+    await sequelize.query(`DELETE FROM department_stocks WHERE location_id IN (${stores})`, { replacements: departments });
+    await sequelize.query(`DELETE FROM stock_locations WHERE id IN (${stores})`, { replacements: departments });
     await fx.cleanup();
   };
 

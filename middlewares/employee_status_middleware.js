@@ -21,4 +21,17 @@ const refuseInactiveEmployee = (kind) => async (req, res, next) => {
   }
 };
 
-module.exports = { refuseInactiveEmployee };
+/** Department requests fill a department store, which only v2 knows; v1 would issue them to nobody. */
+const refuseDepartmentRequest = async (req, res, next) => {
+  try {
+    const request = await Request.findByPk(req.params.id ?? req.params.requestId, { attributes: ['kind'] });
+    if (request?.kind === 'DEPARTMENT') {
+      return res.status(409).json({ success: false, message: 'Send department requests to the department store from the new Requests screen' });
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+};
+
+module.exports = { refuseInactiveEmployee, refuseDepartmentRequest };

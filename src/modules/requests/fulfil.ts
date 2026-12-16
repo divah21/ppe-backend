@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { ROLES, type AuthContext } from '../../core/auth';
 import { inTransaction, models, type Row } from '../../core/db';
 import { likeTerm } from '../../core/http';
@@ -7,6 +7,7 @@ import { requestScope } from './policy';
 import type { BackOrderInput, FulfilInput } from './schemas';
 import { STATUS_LABEL, lockRequest, requestNumber, type Transition } from './service';
 import { FULFILLABLE, FULFILLERS, OWN_REFUSAL, isOwnRequest, type RequestStatus } from './workflow';
+import { departmentLocation, receiveIntoStore } from '../department-stock/store';
 import { assertEmployable } from '../employees/lifecycle';
 import { listAlternatives } from '../ppe-items/alternatives';
 import { deductStock } from '../stock/ledger';
@@ -28,17 +29,17 @@ export interface FulfilResult extends Transition {
 // Same default as the renewals screen, so an item without a frequency is not due again at once
 const DEFAULT_RENEWAL_MONTHS = 12;
 
-const nextRenewal = (issueDate: Date, months: number | null) => {
+export const nextRenewal = (issueDate: Date, months: number | null) => {
   const d = new Date(issueDate);
   d.setMonth(d.getMonth() + (months || DEFAULT_RENEWAL_MONTHS));
   return d;
 };
 
 // Allocation types have no 'new'; v1 records a new request as a new-employee issue
-const allocationType = (requestType: string | null) => (requestType === 'new' ? 'new-employee' : (requestType ?? 'replacement'));
+export const allocationType = (requestType: string | null) => (requestType === 'new' ? 'new-employee' : (requestType ?? 'replacement'));
 
 // These issue the employee's next set, so the set they replace is closed out of renewals
-const RENEWING_TYPES = new Set(['annual', 'replacement']);
+export const RENEWING_TYPES = new Set(['annual', 'replacement']);
 
 /**
  * Issues stock against an approved (or partly issued) request, one allocation per line, as the
@@ -75,6 +76,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
     const otherIds = [...new Set(stocks.map((s) => s.ppeItemId as string))].filter((pid) => !known.has(pid));
     for (const p of otherIds.length ? await models.PPEItem.findAll({ where: { id: otherIds }, transaction: t }) : []) known.set(p.id, p);
     const stockById = new Map(stocks.map((s) => [s.id as string, s]));
+    const toStore = request.kind === 'DEPARTMENT' ? await storeOf(request, t) : null;
 
     const outstanding = new Map(items.map((i) => [i.id as string, Number(i.quantity) - Number(i.approvedQuantity ?? 0)]));
     const issuedByItem = new Map<string, number>();
@@ -103,7 +105,10 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
       const quantity = Math.min(line.quantity, left);
       if (quantity <= 0) continue;
 
-      const remaining = await deductStock(stock.id, quantity, { transaction: t, movement: { requestId: request.id as string } });
+      const remaining = await deductStock(stock.id, quantity, {
+        transaction: t,
+        movement: toStore ? { type: 'TRANSFER', requestId: request.id as string, reason: `To ${toStore.name}` } : { requestId: request.id as string },
+      });
       if (remaining === null) {
         const fresh = await models.Stock.findByPk(stock.id, { attributes: ['quantity'], transaction: t });
         throw new AppError(
@@ -113,10 +118,19 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
         );
       }
 
+      if (toStore) {
+        // A department request moves stock into the department's store; nothing is issued to anyone yet
+        await receiveIntoStore(t, toStore.id, stock, quantity, { requestId: request.id as string, reason: 'From Main Stores' });
+        outstanding.set(item.id, left - quantity);
+        issuedByItem.set(item.id, (issuedByItem.get(item.id) ?? 0) + quantity);
+        issued.push({ requestItemId: item.id, ppeName: issuedItem?.name ?? 'PPE item', quantity, size: stock.size || item.size || null });
+        continue;
+      }
+
       const issuedId = stock.ppeItemId as string;
       if (RENEWING_TYPES.has(request.requestType) && !renewed.has(issuedId)) {
         renewed.add(issuedId);
-        await closePrevious(request, issuedId, issueDate, t);
+        await closePrevious(request.employeeId, issuedId, issueDate, `Replaced by request #${requestNumber(request.id)}`, t);
       }
 
       const months = issuedItem?.replacementFrequency ? parseInt(issuedItem.replacementFrequency, 10) : null;
@@ -183,7 +197,8 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
       { transaction: t }
     );
 
-    await spendBudget(request, totalCost, t);
+    // Department stock is charged when it is issued to someone, so spend stays per person
+    if (!toStore) await spendBudget(await budgetDepartment(request, t), totalCost, t);
 
     return {
       from,
@@ -198,15 +213,22 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
     };
   });
 
+/** The department store a department request fills. */
+const storeOf = async (request: Row, t: Transaction) => {
+  const store = request.departmentId ? await departmentLocation(t, request.departmentId) : null;
+  if (!store) throw new AppError('INVALID_TRANSITION', 'This department request has no department store to fill');
+  return store;
+};
+
 /** Marks the employee's earlier allocations of the item as replaced by this request. */
-const closePrevious = async (request: Row, ppeItemId: string, issueDate: Date, t: Parameters<typeof lockRequest>[2]) => {
-  if (!request.employeeId) return;
+/** Marks the employee's earlier allocations of the item as replaced by this issue. */
+export const closePrevious = async (employeeId: string | null, ppeItemId: string, issueDate: Date, note: string, t: Transaction) => {
+  if (!employeeId) return;
   const prior = await models.Allocation.findAll({
-    where: { employeeId: request.employeeId, ppeItemId, status: ['active', 'expired'], issueDate: { [Op.lt]: issueDate } },
+    where: { employeeId, ppeItemId, status: ['active', 'expired'], issueDate: { [Op.lt]: issueDate } },
     transaction: t,
     lock: t.LOCK.UPDATE,
   });
-  const note = `Replaced by request #${requestNumber(request.id)}`;
   for (const p of prior) {
     await p.update({ status: 'replaced', notes: [p.notes, note].filter(Boolean).join('; ') }, { transaction: t });
   }
@@ -218,15 +240,18 @@ const closePrevious = async (request: Row, ppeItemId: string, issueDate: Date, t
  * min(0) rule on the legacy remainingBudget column would otherwise reject the save and roll back the
  * whole issue, so validation is skipped and the legacy columns are written here, floored at 0.
  */
-const spendBudget = async (request: Row, amount: number, t: Parameters<typeof lockRequest>[2]) => {
-  if (amount <= 0) return;
+/** The department charged for a request: that of the employee's section, else the request's own. */
+const budgetDepartment = async (request: Row, t: Transaction): Promise<string | null> => {
   const employee = request.employeeId
     ? await models.Employee.findByPk(request.employeeId, { attributes: ['sectionId'], transaction: t })
     : null;
   const sectionId = employee?.sectionId ?? request.sectionId;
   const section = sectionId ? await models.Section.findByPk(sectionId, { attributes: ['departmentId'], transaction: t }) : null;
-  const departmentId = section?.departmentId ?? request.departmentId;
-  if (!departmentId) return;
+  return section?.departmentId ?? request.departmentId ?? null;
+};
+
+export const spendBudget = async (departmentId: string | null, amount: number, t: Transaction) => {
+  if (amount <= 0 || !departmentId) return;
   const budget = await models.Budget.findOne({
     where: { departmentId, fiscalYear: new Date().getFullYear() },
     order: [['createdAt', 'ASC']],

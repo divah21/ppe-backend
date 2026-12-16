@@ -117,6 +117,17 @@ const Request = sequelize.define('Request', {
       key: 'id'
     }
   },
+  // INDIVIDUAL (one employee or visitor) or DEPARTMENT (stock for a department store)
+  kind: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: 'INDIVIDUAL'
+  },
+  targetLocationId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'target_location_id'
+  },
   departmentId: {
     type: DataTypes.UUID,
     allowNull: true,
