@@ -74,6 +74,23 @@ export const employeeScope = (auth: AuthContext): WhereOptions => {
   };
 };
 
+/**
+ * Employees the user may look at. A section rep reads their whole department but acts only on
+ * their own section, which employeeScope still enforces.
+ */
+export const employeeReadScope = (auth: AuthContext): WhereOptions => {
+  if (auth.role !== ROLES.SECTION_REP || !auth.sectionId) return employeeScope(auth);
+  const own = sequelize.escape(auth.sectionId);
+  return {
+    sectionId: {
+      [Op.in]: literal(`(SELECT s.id FROM sections s WHERE s.id = ${own} OR s.department_id = (SELECT department_id FROM sections WHERE id = ${own}))`),
+    },
+  };
+};
+
+/** Whether the user may act on an employee in this section, not only read them. */
+export const actsOnSection = (auth: AuthContext, sectionId: string | null) => auth.role !== ROLES.SECTION_REP || sectionId === auth.sectionId;
+
 /** Sections (rows of the sections table) the user may see. */
 export const sectionScope = (auth: AuthContext): WhereOptions => {
   const scope = scopeOf(auth);

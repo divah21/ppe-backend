@@ -46,9 +46,9 @@ describe('GET /employees', () => {
     expect(res.body.data[0].passwordHash).toBeUndefined();
   });
 
-  it('limits a section rep to their section', async () => {
+  it('shows a section rep their whole department', async () => {
     const res = await w.agents.sectionRep.get(URL).query({ q: fx.tag });
-    expect(ids(res)).toEqual([w.employees.a.id, w.employees.d.id].sort());
+    expect(ids(res)).toEqual([w.employees.a.id, w.employees.b.id, w.employees.d.id].sort());
   });
 
   it('limits HOD and department rep to their department, even with another departmentId', async () => {
@@ -155,7 +155,7 @@ describe('GET /employees/:id', () => {
   });
 
   it('is a 404 outside the user scope', async () => {
-    expect((await w.agents.sectionRep.get(`${URL}/${w.employees.b.id}`)).status).toBe(404);
+    expect((await w.agents.sectionRep.get(`${URL}/${w.employees.c.id}`)).status).toBe(404);
     expect((await w.agents.hod.get(`${URL}/${w.employees.c.id}`)).status).toBe(404);
     expect((await w.agents.hod.get(`${URL}/${w.employees.b.id}`)).status).toBe(200);
   });

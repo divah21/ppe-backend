@@ -12,9 +12,8 @@ import {
   getSectionMatrix,
   loadJobTitleEntries,
   loadSectionEntries,
-  saveJobTitleMatrix,
-  saveSectionMatrix,
 } from './service';
+import { saveMatrixChange, type MatrixChange } from './impact';
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const OWNER_KEY = { 'job-titles': 'jobTitleId', sections: 'sectionId' } as const;
@@ -85,10 +84,10 @@ const currentEntries = async (kind: MatrixKind, ids: string[]) => {
   return new Map([...entries].map(([id, rows]) => [id, rows.map((r) => r.ppeItemId as string)]));
 };
 
-const save = (auth: AuthContext, kind: MatrixKind, upserts: Array<Record<string, unknown>>, deletes: Array<Record<string, string>>) =>
-  kind === 'job-titles'
-    ? saveJobTitleMatrix(auth, { upserts, deletes } as Parameters<typeof saveJobTitleMatrix>[1])
-    : saveSectionMatrix(auth, { upserts, deletes } as Parameters<typeof saveSectionMatrix>[1]);
+const save = async (auth: AuthContext, kind: MatrixKind, upserts: Array<Record<string, unknown>>, deletes: Array<Record<string, string>>) => {
+  const { retired: _, ...saved } = await saveMatrixChange(auth, { kind, input: { upserts, deletes, retire: false } } as MatrixChange);
+  return saved;
+};
 
 /**
  * PPE matrix from a spreadsheet (v1 job-title and section matrix uploads): one row per owner and item.

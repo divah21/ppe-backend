@@ -1,8 +1,7 @@
 import { config } from '../../core/config';
 import { models, type Row } from '../../core/db';
-import { isEnabled } from '../../core/features';
 import { logger } from '../../core/logger';
-import { notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
+import { inApp, notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
 import { settingValue } from '../settings/service';
 import type { IssuedLine } from './fulfil';
 import { requestNumber } from './service';
@@ -36,11 +35,6 @@ const send = (label: string, fn: () => Promise<unknown>) => {
 };
 
 /** Writes in-app notices without holding up the response; nothing is looked up while the feature is off. */
-const inApp = (fn: () => Promise<unknown>) => {
-  void (async () => {
-    if (await isEnabled('inAppNotifications')) await fn();
-  })().catch((err) => logger.error({ err }, 'In-app notification failed'));
-};
 
 const loadRequest = (id: string) =>
   models.Request.findByPk(id, {
