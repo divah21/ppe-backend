@@ -62,6 +62,7 @@ describe('GET /api/v2/settings', () => {
       'appearance',
       'api',
       'users',
+      'features',
       'allocation',
     ]);
     expect(setting(res.body.data, 'database', 'backupTime')).toMatchObject({ kind: 'time' });

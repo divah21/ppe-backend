@@ -3,7 +3,8 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { awaitingRenewal } from '../allocations/rules';
 import { PRICE_CTE, allocationCost, money } from '../budgets/spend';
-import { RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION, filterSql, scopeOf } from '../dashboard/scope';
+import { filterSql, scopeOf } from '../../core/scope';
+import { RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from '../dashboard/scope';
 import type { InsightsQuery } from './schemas';
 import { SPEND_ROLES } from './service';
 

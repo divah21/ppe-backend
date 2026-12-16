@@ -1,5 +1,7 @@
 import { QueryTypes } from 'sequelize';
+import { CATEGORY_KEYS } from '../modules/settings/catalog';
 import { sequelize } from './db';
+import { logger } from './logger';
 
 /*
  * Additive schema the v2 API owns. Idempotent; runs on every start.
@@ -83,3 +85,26 @@ export const ensureTransferSchema = () =>
       CREATE INDEX IF NOT EXISTS employee_transfers_employee_idx ON employee_transfers (employee_id, changed_at DESC);
     `);
   });
+
+/**
+ * Lets the settings table hold every category in the v2 catalog. Older installs store the
+ * category as a Postgres enum, which needs each new category added once.
+ */
+export const ensureSettingCategories = async () => {
+  // Labels of the enum; none when the column is plain text
+  const known = await sequelize.query<{ label: string }>(
+    `SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'enum_settings_category'`,
+    { type: QueryTypes.SELECT }
+  );
+  if (known.length === 0) return;
+  const have = new Set(known.map((k) => k.label));
+  for (const key of CATEGORY_KEYS.filter((k) => !have.has(k))) {
+    try {
+      // A plain statement, not a DO block: Postgres before 12 refuses ADD VALUE inside one
+      await sequelize.query(`ALTER TYPE "enum_settings_category" ADD VALUE IF NOT EXISTS ${sequelize.escape(key)}`);
+    } catch (err) {
+      // Never stop the API starting: only saving that settings group fails until a DBA adds it
+      logger.warn({ err, category: key }, 'Could not add a settings category; run the ALTER TYPE as the type owner');
+    }
+  }
+};
