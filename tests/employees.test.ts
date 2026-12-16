@@ -299,6 +299,19 @@ describe('PUT /employees/:id', () => {
     expect((await write(w.agents.hod, 'put', `${URL}/${w.employees.b.id}`).send(full({ sectionId: w.other.section.id }))).status).toBe(422);
   });
 
+  it('does not let a manager deactivate or exit their own record', async () => {
+    const me = (await w.agents.hod.get('/api/v2/auth/me')).body.data;
+    await models.User.update({ employeeId: w.employees.b.id }, { where: { id: me.id ?? me.user?.id } });
+    try {
+      const row = (await w.agents.hod.get(`${URL}/${w.employees.b.id}`)).body.data;
+      expect(row.allowedActions).toEqual(['edit']);
+      expect((await write(w.agents.hod, 'post', `${URL}/${w.employees.b.id}/deactivate`).send({})).status).toBe(403);
+      expect((await write(w.agents.hod, 'post', `${URL}/${w.employees.b.id}/exit`).send({ date: '2026-12-01', reason: 'resigned' })).status).toBe(403);
+    } finally {
+      await models.User.update({ employeeId: null }, { where: { id: me.id ?? me.user?.id } });
+    }
+  });
+
   it('checks the job title against the section, but keeps an older cross-section link editable', async () => {
     const moved = await write(w.agents.deptRep, 'put', `${URL}/${w.employees.b.id}`).send(full({ jobTitleId: w.jobTitle.id }));
     expect(moved.status).toBe(422);

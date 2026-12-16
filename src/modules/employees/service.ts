@@ -86,7 +86,7 @@ export const toEmployee = (row: Row, auth: AuthContext) => {
       : null,
     createdAt: row.createdAt as Date,
     updatedAt: row.updatedAt as Date,
-    allowedActions: allowedActions(auth, { isActive: !!row.isActive, exited: row.employmentStatus === 'EXITED', sectionId: row.sectionId as string | null }),
+    allowedActions: allowedActions(auth, { id: row.id as string, isActive: !!row.isActive, exited: row.employmentStatus === 'EXITED', sectionId: row.sectionId as string | null }),
   };
 };
 
