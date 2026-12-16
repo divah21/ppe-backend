@@ -6,6 +6,7 @@ import { Op } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Row } from '../src/core/db';
 import { models } from '../src/core/db';
+import { CATALOG } from '../src/modules/settings/catalog';
 import { prepareV2 } from '../src/v2';
 import { app, createFixtures, signIn, write } from './helpers';
 
@@ -20,7 +21,7 @@ const backupHelper = createRequire(import.meta.url)('../helpers/backup_helper');
 const original = { performBackup: backupHelper.performBackup };
 
 // Settings are global: snapshot every row this file may touch and put them back afterwards
-const TOUCHED = ['notifications', 'email', 'allocation', 'general'];
+const TOUCHED = ['notifications', 'email', 'allocation', 'general', 'branding'];
 let snapshot: Array<Record<string, unknown>> = [];
 let backupDir: string;
 const BACKUP_FILE = `ppe_backup_${fx.tag}.sql`;
@@ -90,6 +91,15 @@ describe('PUT /api/v2/settings/:category', () => {
 
     const entry = await models.AuditLog.findOne({ where: { userId: admin.id, action: 'SETTINGS_UPDATE' } });
     expect(entry?.meta).toEqual({ category: 'notifications', updatedKeys: ['budgetThreshold', 'weeklyReports'] });
+  });
+
+  it('saves every category the catalog offers', async () => {
+    // The model's own list of categories once lagged the catalog, so a new category could not be saved
+    const allowed = (models.Setting.getAttributes().category.validate as { isIn: string[][] }).isIn[0];
+    expect(CATALOG.map((c) => c.key).filter((k) => !allowed!.includes(k))).toEqual([]);
+    const res = await write(adminAgent, 'put', '/api/v2/settings/branding').send({ siteName: `${fx.tag} Mine`, address: '1 Main Road, Harare' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.settings.find((s: { key: string }) => s.key === 'siteName')).toMatchObject({ value: `${fx.tag} Mine` });
   });
 
   it('keeps secrets write-only', async () => {
