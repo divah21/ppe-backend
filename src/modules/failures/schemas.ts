@@ -6,7 +6,7 @@ export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 /** Why PPE failed: suggested by the reporter, confirmed by SHEQ at review */
 export const FAILURE_CAUSES = ['normal-wear', 'harsh-conditions', 'misuse', 'manufacturing-defect', 'wrong-size', 'lost-stolen', 'unknown'] as const;
 /** What the premature analysis groups failures by */
-export const PREMATURE_GROUPS = ['item', 'batch', 'brand', 'section', 'jobTitle', 'employee'] as const;
+export const PREMATURE_GROUPS = ['item', 'batch', 'supplier', 'brand', 'section', 'jobTitle', 'employee'] as const;
 export const STATUSES = ['pending-sheq-review', 'sheq-approved', 'stores-processing', 'resolved', 'replaced'] as const;
 export type FailureStatus = (typeof STATUSES)[number];
 

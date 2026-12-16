@@ -13,7 +13,7 @@ import { listEmployees } from '../employees/service';
 import { employeeTranscript } from '../employees/transcript';
 import { failureAnalytics } from '../failures/analytics';
 import { prematureFailures } from '../failures/premature';
-import { failureAnalyticsQuery, prematureQuery } from '../failures/schemas';
+import { PREMATURE_GROUPS, failureAnalyticsQuery, prematureQuery } from '../failures/schemas';
 import { stockListQuery } from '../stock/schemas';
 import { listStock, stockShortfalls, stockSummary } from '../stock/service';
 import { forecastSummary } from '../valuation/forecast';
@@ -215,7 +215,7 @@ export const TOOLS: Tool[] = [
       'Failures before the PPE’s expected life, grouped to show the likely cause: one batch across many people points at the batch, one person at handling, one section or job title at conditions.',
     input_schema: obj(
       {
-        groupBy: oneOf(['item', 'batch', 'brand', 'section', 'jobTitle', 'employee'], 'How to group'),
+        groupBy: oneOf([...PREMATURE_GROUPS], 'How to group'),
         months: int('Months back, 1 to 36, default 12'),
       },
       ['groupBy'],
