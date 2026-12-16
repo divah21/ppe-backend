@@ -10,8 +10,9 @@ import { aiSite, aiUser, canUseAi } from './access';
 import { Cancelled, aiConfigured } from './agent';
 import { loadBrand, renderDocx, renderPdf, withChartSvgs } from '../../core/report';
 import { deleteConversation, getConversation, listConversations, ownConversation, renameConversation, sendMessage } from './conversations';
-import { chatBody, conversationListQuery, downloadQuery, messageBody, renameBody, reportBody } from './schemas';
-import { chat, getReport, listReports, startReport } from './service';
+import { chatBody, conversationListQuery, downloadQuery, messageBody, promptDraftBody, promptParam, promptTestBody, promptVersionParam, renameBody, reportBody } from './schemas';
+import { activateVersion, listPrompts, promptVersions, resetPrompt, saveDraft } from './prompts';
+import { chat, getReport, listReports, startReport, testPrompt } from './service';
 import { budgetStatus, usageByUser } from './usage';
 
 const router = Router();
@@ -140,6 +141,62 @@ router.get(
       (await usageByUser()).map((u) => ({ userId: u.user_id, name: u.name, aiEnabled: u.ai_enabled, requests: Number(u.requests), costUsd: Number(u.cost) }))
     )
   )
+);
+
+// Abi's prompts: admins draft, try, activate and roll back; the fixed rules are shown but not editable
+const admin = requireRole(ROLES.ADMIN);
+
+router.get('/prompts', admin, route(async (_req, res) => ok(res, await listPrompts())));
+
+router.get('/prompts/:key/versions', admin, route(async (req, res) => ok(res, await promptVersions(parse(promptParam, req.params).key))));
+
+router.post(
+  '/prompts/:key/versions',
+  admin,
+  route(async (req, res) => {
+    const { key } = parse(promptParam, req.params);
+    const body = parse(promptDraftBody, req.body);
+    const saved = await saveDraft(key, body.content, body.note, getAuth(req).userId);
+    await audit(req, 'AI_PROMPT_DRAFT', 'AiPrompt', null, { key, version: saved.version, note: body.note ?? null });
+    ok(res, saved, 201);
+  })
+);
+
+router.post(
+  '/prompts/:key/versions/:version/activate',
+  admin,
+  route(async (req, res) => {
+    const { key, version } = parse(promptVersionParam, req.params);
+    await activateVersion(key, version, getAuth(req).userId);
+    await audit(req, 'AI_PROMPT_ACTIVATE', 'AiPrompt', null, { key, version });
+    ok(res, { key, version });
+  })
+);
+
+router.post(
+  '/prompts/:key/reset',
+  admin,
+  route(async (req, res) => {
+    const { key } = parse(promptParam, req.params);
+    const retired = await resetPrompt(key);
+    await audit(req, 'AI_PROMPT_RESET', 'AiPrompt', null, { key, retired });
+    ok(res, { key, version: 0 });
+  })
+);
+
+router.post(
+  '/prompts/:key/test',
+  admin,
+  route(async (req, res) => {
+    const { key } = parse(promptParam, req.params);
+    const body = parse(promptTestBody, req.body);
+    // Trying a prompt can take a minute; stop the model when the admin's browser gives up
+    const stop = new AbortController();
+    res.on('close', () => !res.writableEnded && stop.abort());
+    const result = await testPrompt(getAuth(req), key, body.content, body.sample, stop.signal);
+    await audit(req, 'AI_PROMPT_TEST', 'AiPrompt', null, { key, ms: result.ms });
+    ok(res, result);
+  })
 );
 
 export default defineModule({ path: '/ai', router });

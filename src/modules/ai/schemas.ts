@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoDate } from '../../core/http';
+import { MAX_PROMPT, PROMPT_KEYS } from './prompts';
 
 export const chatBody = z.object({
   messages: z
@@ -51,3 +52,9 @@ export const conversationListQuery = z.object({
 });
 
 export const renameBody = z.object({ title: z.string().trim().min(1).max(120) });
+
+export const promptParam = z.object({ key: z.enum(PROMPT_KEYS) });
+export const promptVersionParam = promptParam.extend({ version: z.coerce.number().int().min(1) });
+const promptContent = z.string().trim().min(20, 'Write at least a sentence or two').max(MAX_PROMPT);
+export const promptDraftBody = z.object({ content: promptContent, note: z.string().trim().max(300).optional() });
+export const promptTestBody = z.object({ content: promptContent, sample: z.string().trim().max(500).optional() });

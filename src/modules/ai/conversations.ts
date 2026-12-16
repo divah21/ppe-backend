@@ -111,9 +111,9 @@ export const sendMessage = async (auth: AuthContext, conversationId: string | nu
           transaction
         );
     const rows = await select<{ id: string; role: string }>(
-      `INSERT INTO ai_messages (conversation_id, role, content, steps, sources, model, complete)
-       VALUES (:id, 'user', :question, '[]', '[]', NULL, TRUE),
-              (:id, 'assistant', :content, CAST(:steps AS jsonb), CAST(:sources AS jsonb), :model, :complete)
+      `INSERT INTO ai_messages (conversation_id, role, content, steps, sources, model, complete, prompt_versions)
+       VALUES (:id, 'user', :question, '[]', '[]', NULL, TRUE, NULL),
+              (:id, 'assistant', :content, CAST(:steps AS jsonb), CAST(:sources AS jsonb), :model, :complete, CAST(:prompts AS jsonb))
        RETURNING id, role`,
       {
         id: conversation!.id,
@@ -123,6 +123,7 @@ export const sendMessage = async (auth: AuthContext, conversationId: string | nu
         sources: JSON.stringify(result.sources),
         model: result.model,
         complete: result.complete,
+        prompts: JSON.stringify(result.prompts),
       },
       transaction
     );
