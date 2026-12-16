@@ -78,6 +78,10 @@ const Stock = sequelize.define('Stock', {
     allowNull: true,
     field: 'quarantine_reason'
   },
+  supplier: {
+    type: DataTypes.STRING(255),
+    allowNull: true
+  },
   batchNumber: {
     type: DataTypes.STRING(100),
     allowNull: true

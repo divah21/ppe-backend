@@ -10,11 +10,14 @@ const ITEM_MONTHS = `NULLIF(regexp_replace(p.replacement_frequency::text, '\\D',
  * title, else what the issue recorded, the job title's matrix, or the item's default. A trigger runs
  * it for every new report, v1 screens included; existing reports are filled in once at startup.
  */
+/** Who supplied the failed PPE: the stock line it was issued from, else the catalogue item's supplier. Needs fr and p. */
+export const SUPPLIER = `COALESCE(NULLIF(TRIM(fr.supplier), ''), NULLIF(TRIM(p.supplier), ''))`;
+
 export const ensureFailureContext = async () => {
   await sequelize.query(`
     CREATE OR REPLACE FUNCTION ppe_failure_context(fid UUID) RETURNS void AS $$
       WITH ctx AS (
-        SELECT f.id, a.issue_date, COALESCE(f.failure_date, f.reported_date) AS failed, s.batch_number, e."jobTitleId" AS job_title_id, e."sectionId" AS section_id,
+        SELECT f.id, a.issue_date, COALESCE(f.failure_date, f.reported_date) AS failed, s.batch_number, NULLIF(TRIM(s.supplier), '') AS supplier, e."jobTitleId" AS job_title_id, e."sectionId" AS section_id,
                COALESCE(j.heavy_use, FALSE) AS heavy_use,
                CASE WHEN COALESCE(j.heavy_use, FALSE)
                     THEN COALESCE(m.heavy_use_frequency, p.heavy_use_frequency, a.replacement_frequency, m.replacement_frequency, ${ITEM_MONTHS})
@@ -34,7 +37,7 @@ export const ensureFailureContext = async () => {
           FROM ctx
       )
       UPDATE failure_reports f
-         SET batch_number = l.batch_number, job_title_id = l.job_title_id, section_id = l.section_id, heavy_use = l.heavy_use,
+         SET batch_number = l.batch_number, supplier = l.supplier, job_title_id = l.job_title_id, section_id = l.section_id, heavy_use = l.heavy_use,
              expected_days = l.expected_days, days_in_use = l.days_in_use,
              life_used_pct = CASE WHEN l.expected_days > 0 AND l.days_in_use IS NOT NULL THEN ROUND(100.0 * l.days_in_use / l.expected_days, 1) END,
              premature = CASE WHEN l.expected_days > 0 AND l.days_in_use IS NOT NULL THEN l.days_in_use < l.expected_days END,

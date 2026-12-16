@@ -478,6 +478,7 @@ export const ensureFailureAnalysis = () =>
       ADD COLUMN IF NOT EXISTS life_used_pct NUMERIC(7,1),
       ADD COLUMN IF NOT EXISTS premature BOOLEAN,
       ADD COLUMN IF NOT EXISTS batch_number VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS supplier VARCHAR(255),
       ADD COLUMN IF NOT EXISTS job_title_id UUID,
       ADD COLUMN IF NOT EXISTS section_id UUID,
       ADD COLUMN IF NOT EXISTS heavy_use BOOLEAN,
@@ -488,7 +489,8 @@ export const ensureFailureAnalysis = () =>
     ALTER TABLE job_titles ADD COLUMN IF NOT EXISTS heavy_use BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE stocks
       ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS quarantine_reason VARCHAR(500);
+      ADD COLUMN IF NOT EXISTS quarantine_reason VARCHAR(500),
+      ADD COLUMN IF NOT EXISTS supplier VARCHAR(255);
   `);
 
 /** Patterns the nightly rules find, and what SHEQ decided about each */

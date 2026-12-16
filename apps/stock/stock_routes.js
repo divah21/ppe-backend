@@ -620,7 +620,8 @@ router.post(
         if (unitCost) {
           updatedData.unitCost = unitCost;
         }
-        if (supplier) {
+        // Units already issued keep the supplier they came from
+        if (supplier && !existing.supplier) {
           updatedData.supplier = supplier;
         }
         if (batchNumber) {

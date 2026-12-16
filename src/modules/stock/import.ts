@@ -52,6 +52,7 @@ const rowSchema = z
     unitPriceUSD: number('Unit price', false).nullish().transform((v) => v ?? null),
     stockAccount: text(50),
     batchNumber: text(100),
+    supplier: text(255),
     expiryDate: text(20).transform((v, ctx) => {
       if (!v) return null;
       const d = parseIssueDate(v);
@@ -136,6 +137,7 @@ export const importStock = async (input: StockImportInput) => {
               ...(r.minLevel !== null ? { minLevel: r.minLevel } : {}),
               ...(r.binLocation ? { binLocation: r.binLocation } : {}),
               ...(r.stockAccount ? { stockAccount: r.stockAccount } : {}),
+              ...(r.supplier && !existing.supplier ? { supplier: r.supplier } : {}),
               ...(r.expiryDate ? { expiryDate: r.expiryDate } : {}),
               ...(next > previous ? { lastRestocked: new Date() } : {}),
             },
@@ -158,6 +160,7 @@ export const importStock = async (input: StockImportInput) => {
               unitPriceUSD: r.unitPriceUSD ?? 0,
               stockAccount: r.stockAccount,
               batchNumber: r.batchNumber,
+              supplier: r.supplier,
               expiryDate: r.expiryDate,
               lastRestocked: r.quantity > 0 ? new Date() : null,
             },

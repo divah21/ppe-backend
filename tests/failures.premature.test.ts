@@ -38,7 +38,7 @@ const report = async (allocationId: string, employeeId: string, extra: object = 
 beforeAll(async () => {
   await prepareV2();
   w = await createRequestWorld();
-  await models.Stock.update({ batchNumber: 'B-77' }, { where: { id: w.stock.gloves.id } });
+  await models.Stock.update({ batchNumber: 'B-77', supplier: `${w.fx.tag} Batch Supplies` }, { where: { id: w.stock.gloves.id } });
   // Heavy-use job title: gloves are expected to last 3 months instead of 12
   await sequelize.query(`INSERT INTO job_titles (id, name, "sectionId", heavy_use, "isActive", "createdAt", "updatedAt") VALUES (:id, :name, :section, TRUE, TRUE, NOW(), NOW())`, {
     replacements: { id: jobTitleId, name: `Heavy ${jobTitleId.slice(0, 6)}`, section: w.employees.empA1b.sectionId },
@@ -74,7 +74,10 @@ describe('premature failures', () => {
     expect(batch).toMatchObject({ failures: 2, measured: 2, premature: 1, prematureRate: 50, people: 2 });
 
     const bySupplier = await w.agents.sheq.get(`${URL}/premature`).query({ groupBy: 'supplier', departmentId: w.a.department.id });
-    expect(bySupplier.body.data.groups.find((g: { label: string }) => g.label === `${w.fx.tag} Safety Supplies`)).toMatchObject({ failures: 2, premature: 1 });
+    // The supplier of the stock line issued, ahead of the catalogue's
+    const labels = bySupplier.body.data.groups.map((g: { label: string }) => g.label);
+    expect(bySupplier.body.data.groups.find((g: { label: string }) => g.label === `${w.fx.tag} Batch Supplies`)).toMatchObject({ failures: 2, premature: 1 });
+    expect(labels).not.toContain(`${w.fx.tag} Safety Supplies`);
 
     const byEmployee = await w.agents.hodB.get(`${URL}/premature`).query({ groupBy: 'employee' });
     expect(byEmployee.body.data.groups.some((g: { key: string }) => g.key === w.employees.empA1.id)).toBe(false);
