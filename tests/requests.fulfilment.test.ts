@@ -137,3 +137,21 @@ describe('back-orders and the queue', () => {
     expect((await queueRow(twice.id)).row).toMatchObject({ availability: 'short', openLines: 2, readyLines: 0 });
   });
 });
+
+describe('issue notes', () => {
+  it('keeps the Stores approval comment and shows each issue note on the issue step', async () => {
+    const r = await w.insertRequest('approved', w.employees.empA2, [{ ppeItemId: w.ppe.gloves.id, quantity: 2 }], {
+      storesApprovalDate: new Date(),
+      storesComment: 'Approved for the night shift',
+    });
+    const line = (await models.RequestItem.findOne({ where: { requestId: r.id } }))!.id as string;
+    const issue = (note: string) =>
+      write(w.agents.stores, 'post', `${URL}/${r.id}/fulfil`).send({ items: [{ requestItemId: line, stockId: w.stock.gloves.id, quantity: 1 }], note });
+    expect((await issue('First pair collected by the supervisor')).status).toBe(200);
+    expect((await issue('Second pair collected in person')).status).toBe(200);
+
+    const timeline = (await w.agents.stores.get(`${URL}/${r.id}`)).body.data.timeline as Array<{ key: string; comment: string | null }>;
+    expect(timeline.find((s) => s.key === 'stores')?.comment).toBe('Approved for the night shift');
+    expect(timeline.find((s) => s.key === 'issue')?.comment).toBe('First pair collected by the supervisor\nSecond pair collected in person');
+  });
+});

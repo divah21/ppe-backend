@@ -432,6 +432,8 @@ export const ensureVisitors = () =>
     CREATE INDEX IF NOT EXISTS visitors_department_idx ON visitors (department_id, created_at DESC);
     ALTER TABLE requests ADD COLUMN IF NOT EXISTS visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL;
     ALTER TABLE allocations ADD COLUMN IF NOT EXISTS visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL;
+    -- Stores' notes when issuing, kept apart from the Stores approval comment
+    ALTER TABLE requests ADD COLUMN IF NOT EXISTS fulfil_note TEXT;
     CREATE INDEX IF NOT EXISTS allocations_visitor_idx ON allocations (visitor_id) WHERE visitor_id IS NOT NULL;
   `);
 
