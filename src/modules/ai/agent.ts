@@ -3,10 +3,14 @@ import { AppError } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { inApp } from '../notifications/store';
 import { ProviderBusy, providersFor, type Msg, type Tier, type Turn } from './providers';
+import { sourceFor, type Source } from './sources';
 import { runTool, toolsFor } from './tools';
 import { assertCanAnswer, paidAllowed, recordUsage, WARN_AT, warnNearBudget } from './usage';
 
 export { aiConfigured } from './providers';
+
+/** Live progress for a streamed chat: a lookup starting, answer text, or text to discard when a model gives up mid-answer. */
+export type Hooks = { step?: (label: string) => void; text?: (delta: string) => void; reset?: () => void };
 
 type Run = {
   auth: AuthContext;
@@ -16,6 +20,7 @@ type Run = {
   messages: Msg[];
   effort: 'low' | 'medium' | 'high';
   maxTokens: number;
+  hooks?: Hooks;
 };
 
 const MAX_TURNS = 8;
@@ -53,7 +58,10 @@ const loop = async (run: Run) => {
   const definitions = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
   const messages = [...run.messages];
   const steps: string[] = [];
-  const end = (text: string, complete: boolean) => ({ text, steps: [...new Set(steps)], complete });
+  const sources = new Map<string, Source>();
+  let model: string | null = null;
+  const end = (text: string, complete: boolean) => ({ text, steps: [...new Set(steps)], sources: [...sources.values()], model, complete });
+  const hooks = run.hooks ?? {};
   let at = 0;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
@@ -64,10 +72,18 @@ const loop = async (run: Run) => {
         at++;
         continue;
       }
+      let streamed = false;
+      const onText = hooks.text
+        ? (delta: string) => {
+            streamed = true;
+            hooks.text!(delta);
+          }
+        : undefined;
       try {
-        reply = await provider.complete({ system: run.system, messages, tools: definitions, maxTokens: run.maxTokens, effort: run.effort });
+        reply = await provider.complete({ system: run.system, messages, tools: definitions, maxTokens: run.maxTokens, effort: run.effort, onText });
       } catch (err) {
         if (!(err instanceof ProviderBusy)) throw err;
+        if (streamed) hooks.reset?.();
         logger.info({ provider: provider.name, tier: run.tier, reason: err.message }, 'AI model busy, trying the next one');
         at++;
       }
@@ -77,6 +93,7 @@ const loop = async (run: Run) => {
       return end(BUSY, false);
     }
 
+    model = reply.model;
     const recorded = recordUsage(run.auth.userId, run.kind, reply);
     const cost = reply.costUsd;
     const crossing = cost > 0 && spentUsd < WARN_AT * budget.budgetUsd && spentUsd + cost >= WARN_AT * budget.budgetUsd;
@@ -92,6 +109,8 @@ const loop = async (run: Run) => {
     }
 
     const calls = reply.calls;
+    const labelOf = (name: string) => tools.find((t) => t.name === name)?.label ?? name;
+    for (const label of new Set(calls.map((c) => labelOf(c.name)))) hooks.step?.(label);
     messages.push({ role: 'assistant', text: reply.text, calls, raw: reply.raw });
     const [results] = await Promise.all([
       Promise.all(
@@ -101,7 +120,11 @@ const loop = async (run: Run) => {
       ),
       recorded,
     ]);
-    calls.forEach((call) => steps.push(tools.find((t) => t.name === call.name)?.label ?? call.name));
+    calls.forEach((call, i) => {
+      steps.push(labelOf(call.name));
+      const source = results[i]!.error ? null : sourceFor(call.name, labelOf(call.name), call.input);
+      if (source) sources.set(source.href, source);
+    });
     messages.push({ role: 'tool', results: results.map((r, i) => ({ id: calls[i]!.id, content: r.content, error: r.error })) });
   }
   return end('That needed more lookups than I am allowed for one question. Try narrowing it down.', false);

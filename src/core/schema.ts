@@ -554,6 +554,32 @@ export const ensureAi = () =>
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS ai_reports_user_idx ON ai_reports (user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS ai_conversations (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title VARCHAR(120) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      deleted_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS ai_conversations_user_idx ON ai_conversations (user_id, updated_at DESC) WHERE deleted_at IS NULL;
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      conversation_id UUID NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+      role VARCHAR(10) NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      steps JSONB NOT NULL DEFAULT '[]',
+      sources JSONB NOT NULL DEFAULT '[]',
+      followups JSONB NOT NULL DEFAULT '[]',
+      model VARCHAR(80),
+      complete BOOLEAN NOT NULL DEFAULT TRUE,
+      feedback SMALLINT CHECK (feedback IN (-1, 1)),
+      feedback_note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS ai_messages_conversation_idx ON ai_messages (conversation_id, created_at);
+    -- Searching your own chats, and finding similar past questions
+    CREATE INDEX IF NOT EXISTS ai_messages_text_idx ON ai_messages USING GIN (to_tsvector('english', content)) WHERE role = 'user';
   `);
 
 /** Personal access tokens for MCP clients; only a hash is kept */

@@ -7,7 +7,7 @@ import { AppError, notFound } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { notify } from '../notifications/store';
 import { localDay } from '../../core/dates';
-import { runAgent } from './agent';
+import { runAgent, type Hooks } from './agent';
 import type { Tier } from './providers';
 import type { ChatInput, ReportInput } from './schemas';
 import { searchKnowledge } from './knowledge';
@@ -94,18 +94,24 @@ const helpNotes = (question: string) => {
   return notes.length ? `\n\nHelp notes:\n${notes.map((n) => `## ${n.title}\n${n.text}`).join('\n')}` : '';
 };
 
-export const chat = async (auth: AuthContext, input: ChatInput) => {
-  const context = await whoIsAsking(auth);
-  const last = input.messages.length - 1;
-  const question = input.messages[last]!.content;
-  const messages = input.messages.map((m, i) =>
+export type Page = { path: string; title?: string };
+
+/** Answers the last question of a conversation; the page the person is on, if given, frames it. */
+export const answer = async (auth: AuthContext, history: ChatInput['messages'], page?: Page, hooks?: Hooks) => {
+  const where = page ? ` They are on the ${page.title ? `"${page.title}" page` : 'page'} at ${page.path}.` : '';
+  const context = (await whoIsAsking(auth)).replace(/\)$/, `${where})`);
+  const last = history.length - 1;
+  const question = history[last]!.content;
+  const messages = history.map((m, i) =>
     m.role === 'user'
       ? { role: 'user' as const, content: i === last ? `${context}\n${m.content}${helpNotes(question)}` : m.content }
       : { role: 'assistant' as const, text: m.content, calls: [] }
   );
   const tier = tierFor(question);
-  return runAgent({ auth, kind: 'chat', tier, system: CHAT_SYSTEM, messages, effort: tier === 'small' ? 'low' : 'medium', maxTokens: 4000 });
+  return runAgent({ auth, kind: 'chat', tier, system: CHAT_SYSTEM, messages, effort: tier === 'small' ? 'low' : 'medium', maxTokens: 4000, hooks });
 };
+
+export const chat = (auth: AuthContext, input: ChatInput) => answer(auth, input.messages);
 
 const generate = async (auth: AuthContext, input: ReportInput, id: string) => {
   const template = TEMPLATES[input.template];
