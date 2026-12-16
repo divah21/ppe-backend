@@ -3,6 +3,7 @@ import { models, sequelize } from '../../core/db';
 import { AppError } from '../../core/errors';
 import { HELD_STATUSES } from '../allocations/rules';
 import { TERMINAL } from '../requests/workflow';
+import { settleNotices } from '../notifications/store';
 
 export const EXIT_REASONS = ['resigned', 'dismissed', 'contract-ended', 'retired', 'deceased', 'transferred-out', 'other'] as const;
 export type ExitReason = (typeof EXIT_REASONS)[number];
@@ -23,10 +24,13 @@ export const closeOnExit = async (t: Transaction, employeeId: string, input: Exi
       WHERE employee_id = :employeeId AND status = 'pending'`,
     { transaction: t, replacements: { employeeId, actorId } }
   );
+  const open = { employeeId, status: { [Op.notIn]: TERMINAL } };
+  const cancelledIds = (await models.Request.findAll({ attributes: ['id'], where: open, transaction: t })).map((r) => r.id as string);
   const [cancelledRequests] = await models.Request.update(
     { status: 'cancelled', rejectionReason: 'Employee left the company', rejectedById: actorId, rejectedAt: new Date() },
-    { where: { employeeId, status: { [Op.notIn]: TERMINAL } }, transaction: t }
+    { where: open, transaction: t }
   );
+  await settleNotices('request.approval', cancelledIds, t);
   // Nothing is replaced for someone who left; the reports stay as a record
   await models.FailureReport.update(
     { status: 'resolved', actionTaken: 'Closed: the employee left the company' },

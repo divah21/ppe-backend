@@ -1,7 +1,7 @@
 import { config } from '../../core/config';
 import { models, type Row } from '../../core/db';
 import { logger } from '../../core/logger';
-import { inApp, notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
+import { inApp, notify, settleNotices, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
 import { settingValue } from '../settings/service';
 import type { IssuedLine } from './fulfil';
 import { requestNumber } from './service';
@@ -193,12 +193,13 @@ const noticeFor = (r: Row, type: string, title: string, body?: string | null): N
 const describe = (lines: Array<{ quantity: number; ppeName: string; size?: string | null }>) =>
   lines.map((l) => `${l.quantity} × ${l.ppeName}${l.size ? ` (${l.size})` : ''}`).join(', ');
 
-/** Tells whoever approves the request next, when it has just reached their stage. */
+/** Tells whoever approves the request next, when it has just reached their stage; earlier approval notices are settled. */
 export const notifyNextApprovers = (id: string, status: string, actorId: string) => {
   if (status === 'hod-review') notifyHods(id);
   else if (status === 'stores-review') notifyStores(id, actorId);
-  else if (status !== 'pending') return;
   inApp(async () => {
+    await settleNotices('request.approval', [id]);
+    if (!['pending', 'hod-review', 'stores-review'].includes(status)) return;
     const r = await loadRequest(id);
     if (!r) return;
     const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
@@ -216,6 +217,7 @@ export const notifyNextApprovers = (id: string, status: string, actorId: string)
 /** Rejected: tell the people the request belongs to. */
 const noticeRejected = (id: string, actorId: string, reason: string) =>
   inApp(async () => {
+    await settleNotices('request.approval', [id]);
     const r = await loadRequest(id);
     if (r) await notify(await requestPeople(r), noticeFor(r, 'request.rejected', `PPE for ${whoFor(r)} was rejected`, reason), actorId);
   });

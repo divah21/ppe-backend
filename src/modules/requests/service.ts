@@ -3,6 +3,7 @@ import { ROLES, type AuthContext } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, forbidden, notFound } from '../../core/errors';
 import { pageWindow } from '../../core/http';
+import { settleNotices } from '../notifications/store';
 import { dueDates, matrixFor } from './eligibility';
 import { employeeScope, inDepartment, inSection, requestScope } from './policy';
 import type { CreateRequestInput, RequestCountsQuery, RequestListQuery } from './schemas';
@@ -658,5 +659,6 @@ export const cancelRequest = (auth: AuthContext, id: string, reason: string | nu
       { status: 'cancelled', rejectionReason: reason ?? 'Cancelled by requester', rejectedById: auth.userId, rejectedAt: new Date() },
       { transaction: t }
     );
+    await settleNotices('request.approval', [id], t);
     return { from, to: 'cancelled' };
   });
