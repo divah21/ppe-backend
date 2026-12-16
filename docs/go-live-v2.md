@@ -33,6 +33,8 @@ v2 runs alongside v1: the API serves `/api/v1` (unchanged) and `/api/v2`, and th
 .\deploy\deploy.ps1 -Branch main
 ```
 
+Both scripts also take `-Ref v1.5.0` (a release tag or commit) instead of `-Branch`; see [releases.md](releases.md). They print the commits about to go out and check the branch or tag exists before changing anything. If that commit is already deployed they stop without rebuilding, unless `-Force` is given. Every run, whatever its result, adds a line to `deploy\state\history.log` with the time, result, ref, and the commit before and after. The API script lists the schema files the API applies on start, and warns about new sequelize migrations, which it does not run.
+
 The API script:
 - Checks `.env`.
 - Backs up the database to `C:\ppe-backups`.
@@ -88,6 +90,8 @@ When the smoke test passes:
 The choice is saved in `deploy\.front-door` (git-ignored), so later `.\deploy\deploy.ps1 -Branch main` runs keep v2 as the front door. To go back, deploy with `-FrontDoor classic`.
 
 ## Roll back
+
+Once releases are tagged, the simplest rollback is to deploy the previous tag: `.\deploy\deploy.ps1 -Ref <previous tag>` (the last lines of `deploy\state\history.log` show what ran before).
 
 A failed install or build is rolled back by the scripts themselves (see Deploy). When the reload or health check fails, both scripts print the rollback commands for the previous commit:
 
