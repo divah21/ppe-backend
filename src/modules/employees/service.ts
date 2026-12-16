@@ -244,7 +244,7 @@ export const employeeLookups = async (auth: AuthContext) => {
   };
 };
 
-const findEmployee = async (scope: WhereOptions, id: string, t?: Transaction) => {
+export const findEmployee = async (scope: WhereOptions, id: string, t?: Transaction) => {
   const row = await models.Employee.findOne({
     where: { [Op.and]: [scope, { id }] },
     ...(t ? { transaction: t, lock: t.LOCK.UPDATE } : { include: INCLUDE }),
@@ -486,7 +486,10 @@ export const updateEmployee = async (
 };
 
 /** Tells the receiving department's HOD and department reps that someone has moved in. */
-const noticeArrival = async (actorId: string, employee: EmployeeDto) => {
+export const noticeArrival = async (
+  actorId: string,
+  employee: Pick<EmployeeDto, 'id' | 'firstName' | 'lastName' | 'worksNumber'> & { department: { id: string; name: string } | null; section: { name: string } | null }
+) => {
   if (!employee.department?.id) return;
   const keepers = await userIdsWithRole([ROLES.HOD, ROLES.DEPARTMENT_REP], { departmentId: employee.department.id });
   await notify(keepers, {

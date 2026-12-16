@@ -31,6 +31,7 @@ describe('email preferences', () => {
       { kind: 'approvals', label: 'Requests waiting for my approval', emailed: true },
       { kind: 'rejected', label: 'Requests that are rejected', emailed: true },
       { kind: 'issued', label: 'PPE issued or ready to collect', emailed: true },
+      { kind: 'moves', label: 'Employees moving between departments', emailed: true },
     ]);
   });
 

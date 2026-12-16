@@ -567,3 +567,29 @@ export const ensureMcpTokens = () =>
     );
     CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id, created_at DESC);
   `);
+
+/*
+ * A move into another department waits for that department's HOD, or an admin, to accept it.
+ * One pending move per employee.
+ */
+export const ensureMoveRequests = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS move_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      from_section_id UUID REFERENCES sections(id) ON DELETE SET NULL,
+      to_section_id UUID NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+      -- Kept with the request so the right HOD decides even if the section later changes department
+      to_department_id UUID REFERENCES departments(id) ON DELETE CASCADE,
+      to_job_title_id UUID REFERENCES job_titles(id) ON DELETE SET NULL,
+      note TEXT,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending',
+      requested_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      decided_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      decided_at TIMESTAMPTZ,
+      decision_note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS move_requests_one_pending ON move_requests (employee_id) WHERE status = 'pending';
+    CREATE INDEX IF NOT EXISTS move_requests_department_idx ON move_requests (to_department_id, status);
+  `);

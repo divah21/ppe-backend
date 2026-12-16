@@ -197,6 +197,7 @@ const MUTABLE = {
   PPE_READY_FOR_COLLECTION: 'issued',
   PPE_PARTIALLY_FULFILLED: 'issued',
   REQUEST_PROCESSED: 'issued',
+  EMPLOYEE_MOVE: 'moves',
 };
 
 /** Drops addresses whose owner, through an active account, switched this kind of email off. */
@@ -594,13 +595,14 @@ const sendGenericEmail = async (to, subject, htmlContent) =>
 /**
  * Send email using template
  */
-const sendTemplatedEmail = async (to, subject, title, content, actionUrl = null, actionText = null) =>
+/** emailType lets people mute the kind of email (see MUTABLE) */
+const sendTemplatedEmail = async (to, subject, title, content, actionUrl = null, actionText = null, emailType = 'TEMPLATED') =>
   sendEmail({
     from: DEFAULT_FROM,
     to,
     subject,
     html: getEmailTemplate(title, content, actionUrl ? createActionButton(actionUrl, actionText || 'View details') : null),
-  }, 'TEMPLATED');
+  }, emailType);
 
 module.exports = {
   withoutMuted,

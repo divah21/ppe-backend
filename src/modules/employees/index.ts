@@ -11,7 +11,8 @@ import { importEmployees } from './import';
 import { employeeTranscript } from './transcript';
 import { transcriptSheet } from './transcript-sheet';
 import { EDITOR_ROLES } from './policy';
-import { exitBody, transcriptQuery, employeeBody, employeeListQuery, employeeOptionsQuery, employeeSummaryQuery, employeeUpdateBody, importBody, transferQuery } from './schemas';
+import { MOVE_ASKERS, acceptMove, askToMove, cancelMove, declineMove, listMoves, moveTargets } from './moves';
+import { moveBody, moveDecisionBody, moveListQuery, exitBody, transcriptQuery, employeeBody, employeeListQuery, employeeOptionsQuery, employeeSummaryQuery, employeeUpdateBody, importBody, transferQuery } from './schemas';
 import {
   createEmployee,
   employeeJobTypes,
@@ -70,6 +71,56 @@ router.get(
 router.get(
   '/job-types',
   route(async (req, res) => ok(res, await employeeJobTypes(getAuth(req))))
+);
+
+router.get(
+  '/moves',
+  route(async (req, res) => ok(res, await listMoves(getAuth(req), parse(moveListQuery, req.query))))
+);
+
+router.get(
+  '/move-targets',
+  requireRole(...MOVE_ASKERS),
+  route(async (req, res) => ok(res, await moveTargets(getAuth(req))))
+);
+
+router.post(
+  '/moves/:id/accept',
+  requireRole(ROLES.HOD),
+  route(async (req, res) => {
+    const result = await acceptMove(getAuth(req), parse(uuidParam, req.params).id, parse(moveDecisionBody, req.body));
+    await audit(req, 'TRANSFER', 'Employee', result.move.employee.id, { moveId: result.move.id, ...result.transfer });
+    return ok(res, result.move);
+  })
+);
+
+router.post(
+  '/moves/:id/decline',
+  requireRole(ROLES.HOD),
+  route(async (req, res) => {
+    const move = await declineMove(getAuth(req), parse(uuidParam, req.params).id, parse(moveDecisionBody, req.body));
+    await audit(req, 'MOVE_DECLINED', 'Employee', move.employee.id, { moveId: move.id, note: move.decisionNote });
+    return ok(res, move);
+  })
+);
+
+router.post(
+  '/moves/:id/cancel',
+  route(async (req, res) => {
+    const move = await cancelMove(getAuth(req), parse(uuidParam, req.params).id);
+    await audit(req, 'MOVE_CANCELLED', 'Employee', move.employee.id, { moveId: move.id });
+    return ok(res, move);
+  })
+);
+
+router.post(
+  '/:id/moves',
+  requireRole(...MOVE_ASKERS),
+  route(async (req, res) => {
+    const move = await askToMove(getAuth(req), parse(uuidParam, req.params).id, parse(moveBody, req.body));
+    await audit(req, 'MOVE_REQUESTED', 'Employee', move.employee.id, { moveId: move.id, toSection: move.to.section });
+    return ok(res, move, 201);
+  })
 );
 
 router.get(

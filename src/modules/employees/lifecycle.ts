@@ -1,5 +1,5 @@
 import { Op, type Transaction } from 'sequelize';
-import { models } from '../../core/db';
+import { models, sequelize } from '../../core/db';
 import { AppError } from '../../core/errors';
 import { HELD_STATUSES } from '../allocations/rules';
 import { TERMINAL } from '../requests/workflow';
@@ -18,6 +18,11 @@ export interface ExitInput {
  * on exit (Stores can still record its return). History stays as it was.
  */
 export const closeOnExit = async (t: Transaction, employeeId: string, input: ExitInput, actorId: string | null) => {
+  await sequelize.query(
+    `UPDATE move_requests SET status = 'cancelled', decided_by_id = :actorId, decided_at = NOW(), decision_note = 'The employee left'
+      WHERE employee_id = :employeeId AND status = 'pending'`,
+    { transaction: t, replacements: { employeeId, actorId } }
+  );
   const [cancelledRequests] = await models.Request.update(
     { status: 'cancelled', rejectionReason: 'Employee left the company', rejectedById: actorId, rejectedAt: new Date() },
     { where: { employeeId, status: { [Op.notIn]: TERMINAL } }, transaction: t }
