@@ -15,7 +15,7 @@ beforeAll(async () => {
   const other = await fx.org();
   const emp = await fx.employee(org.section.id);
   const away = await fx.employee(other.section.id);
-  gloves = await fx.make('PPEItem', { name: `${fx.tag} Gloves`, itemCode: `${fx.tag}-G`, replacementFrequency: 6 });
+  gloves = await fx.make('PPEItem', { name: `${fx.tag} Gloves`, itemCode: `${fx.tag}-G`, replacementFrequency: 6, supplier: `${fx.tag} Supplier` });
   const early = await fx.make('Allocation', { employeeId: emp.id, ppeItemId: gloves.id, quantity: 2, status: 'active', issueDate: daysAgo(30) });
   const report = (employeeId: string, extra: Record<string, unknown>) =>
     fx.make('FailureReport', {
@@ -50,6 +50,7 @@ describe('GET /failures/analytics', () => {
     expect(d.byType).toEqual({ damage: 1, wear: 1 });
     expect(d.topItems[0]).toMatchObject({ ppeItemId: gloves.id, failures: 2, premature: 1, issued: 2, rate: 100 });
     expect(d.byEnvironment.map((e: { name: string }) => e.name).sort()).toEqual(['Plant', 'Underground']);
+    expect(d.bySupplier).toEqual([{ name: `${fx.tag} Supplier`, failures: 2, premature: 1, items: 1 }]);
     expect(d.trend).toHaveLength(12);
     expect(d.trend.at(-1)).toEqual({ month: new Date().toISOString().slice(0, 7), count: 2 });
     expect(d.forecast).toHaveLength(6);

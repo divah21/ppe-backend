@@ -44,7 +44,7 @@ beforeAll(async () => {
     replacements: { id: jobTitleId, name: `Heavy ${jobTitleId.slice(0, 6)}`, section: w.employees.empA1b.sectionId },
   });
   await models.Employee.update({ jobTitleId }, { where: { id: w.employees.empA1b.id } });
-  await models.PPEItem.update({ heavyUseFrequency: 3 }, { where: { id: w.ppe.gloves.id } });
+  await models.PPEItem.update({ heavyUseFrequency: 3, supplier: `${w.fx.tag} Safety Supplies` }, { where: { id: w.ppe.gloves.id } });
 });
 afterAll(async () => {
   await models.Stock.update({ quarantined: false }, { where: { id: w.stock.gloves.id } });
@@ -72,6 +72,9 @@ describe('premature failures', () => {
     expect(byBatch.status, JSON.stringify(byBatch.body)).toBe(200);
     const batch = byBatch.body.data.groups.find((g: { key: string }) => g.key === `${w.ppe.gloves.id}:B-77`);
     expect(batch).toMatchObject({ failures: 2, measured: 2, premature: 1, prematureRate: 50, people: 2 });
+
+    const bySupplier = await w.agents.sheq.get(`${URL}/premature`).query({ groupBy: 'supplier', departmentId: w.a.department.id });
+    expect(bySupplier.body.data.groups.find((g: { label: string }) => g.label === `${w.fx.tag} Safety Supplies`)).toMatchObject({ failures: 2, premature: 1 });
 
     const byEmployee = await w.agents.hodB.get(`${URL}/premature`).query({ groupBy: 'employee' });
     expect(byEmployee.body.data.groups.some((g: { key: string }) => g.key === w.employees.empA1.id)).toBe(false);

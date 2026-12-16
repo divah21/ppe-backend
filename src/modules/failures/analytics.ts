@@ -21,7 +21,7 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
   // One scan of the scoped failures; every figure below is grouped from it
   const base = `WITH base AS (
     SELECT fr.id, fr.reported_date, fr.severity::text AS severity, fr.failure_type::text AS failure_type, fr.status::text AS status,
-           fr.ppe_item_id, p.name AS item_name, d.name AS department, NULLIF(TRIM(fr.observed_at), '') AS environment,
+           fr.ppe_item_id, p.name AS item_name, NULLIF(TRIM(p.supplier), '') AS supplier, d.name AS department, NULLIF(TRIM(fr.observed_at), '') AS environment,
            a.id AS allocation_id,
            -- Failed before its expected life, heavy use included (see failures/context.ts)
            COALESCE(fr.premature, FALSE) AS premature,
@@ -42,7 +42,7 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
   )`;
   const r = { ...f.replacements, back: q.months - 1, open: OPEN_STATUSES, closed: CLOSED };
 
-  const [[totals], groups, months, items] = await Promise.all([
+  const [[totals], groups, months, items, suppliers] = await Promise.all([
     select<Record<string, string | null>>(
       `${base} SELECT COUNT(*) AS total,
               COUNT(*) FILTER (WHERE status IN (:open)) AS open,
@@ -83,6 +83,11 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
          WHERE al.ppe_item_id = top.id AND ${f.sql} AND al.issue_date >= date_trunc('month', NOW()) - make_interval(months => :back)
        ) AS issued
        FROM top ORDER BY n DESC, name`,
+      r
+    ),
+    select<{ name: string | null; n: string; premature: string; items: string }>(
+      `${base} SELECT MIN(supplier) AS name, COUNT(*) AS n, COUNT(*) FILTER (WHERE premature) AS premature, COUNT(DISTINCT ppe_item_id) AS items
+         FROM base GROUP BY LOWER(supplier) ORDER BY COUNT(*) FILTER (WHERE premature) DESC, COUNT(*) DESC LIMIT 10`,
       r
     ),
   ]);
@@ -131,5 +136,6 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
     })),
     byDepartment: ranked('department', 'No department'),
     byEnvironment: ranked('environment', 'Not recorded').slice(0, 8),
+    bySupplier: suppliers.map((s) => ({ name: s.name ?? 'Supplier not recorded', failures: n(s.n), premature: n(s.premature), items: n(s.items) })),
   };
 };

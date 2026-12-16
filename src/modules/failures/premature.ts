@@ -8,6 +8,8 @@ import type { PrematureQuery } from './schemas';
 const GROUPS: Record<PrematureQuery['groupBy'], { key: string; label: string }> = {
   item: { key: 'p.id::text', label: 'p.name' },
   batch: { key: `p.id::text || ':' || COALESCE(fr.batch_number, '')`, label: `p.name || ' · ' || COALESCE(fr.batch_number, 'no batch recorded')` },
+  // The catalogue item's supplier as it is now
+  supplier: { key: `LOWER(COALESCE(NULLIF(TRIM(p.supplier), ''), '-'))`, label: `COALESCE(NULLIF(TRIM(p.supplier), ''), 'Supplier not recorded')` },
   brand: { key: `LOWER(COALESCE(NULLIF(TRIM(fr.brand), ''), '-'))`, label: `COALESCE(NULLIF(TRIM(fr.brand), ''), 'Brand not recorded')` },
   section: { key: 'sec.id::text', label: `COALESCE(sec.name, 'No section')` },
   jobTitle: { key: 'j.id::text', label: `COALESCE(j.name, 'No job title')` },
@@ -30,7 +32,7 @@ type GroupRow = {
 };
 
 /**
- * Premature failures (before the PPE's expected life) grouped by item, batch, brand, section, job
+ * Premature failures (before the PPE's expected life) grouped by item, batch, supplier, brand, section, job
  * title or employee, with how widely each group's failures are spread: a batch failing across many
  * people and sections points at the batch; one person failing across batches points at handling.
  */
