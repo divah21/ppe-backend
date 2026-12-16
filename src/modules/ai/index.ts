@@ -6,7 +6,7 @@ import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { logger } from '../../core/logger';
 import { defineModule } from '../../core/module';
 import { aiSite, aiUser, canUseAi } from './access';
-import { aiConfigured } from './agent';
+import { Cancelled, aiConfigured } from './agent';
 import { toDocx, toPdf } from './render';
 import { deleteConversation, getConversation, listConversations, renameConversation, sendMessage, type Emit } from './conversations';
 import { chatBody, conversationListQuery, downloadQuery, messageBody, renameBody, reportBody } from './schemas';
@@ -72,21 +72,31 @@ router.post(
     const auth = getAuth(req);
     const id = req.params.id ? parse(uuidParam, req.params).id : null;
     const input = parse(messageBody, req.body);
-    // Anything wrong with the conversation is a plain error response, before the stream starts
+    // A missing conversation is a plain 404, before the stream starts
     if (id) await getConversation(auth, id);
     res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
-    const emit: Emit = (event, data) => {
-      if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const write = (chunk: string) => {
+      if (!res.writableEnded && !res.destroyed) res.write(chunk);
     };
+    const emit: Emit = (event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    // Closing the chat stops the work, so no model keeps running (or spending) for nobody
+    const stop = new AbortController();
+    res.on('close', () => stop.abort());
+    // Models can be quiet for a while; a comment line keeps the proxy from timing the stream out
+    const heartbeat = setInterval(() => write(': ping\n\n'), 15_000);
     try {
-      const result = await sendMessage(auth, id, input, emit);
+      const result = await sendMessage(auth, id, input, emit, stop.signal);
       await audit(req, 'AI_CHAT', 'AI', null, { looked: result.steps, conversationId: result.conversationId });
     } catch (err) {
-      if (!(err instanceof AppError)) logger.error({ err: (err as Error).message }, 'Abi chat failed');
-      res.write(`event: error\ndata: ${JSON.stringify({ message: err instanceof AppError ? err.message : 'Abi could not answer that. Try again.' })}\n\n`);
+      if (!(err instanceof Cancelled)) {
+        if (!(err instanceof AppError)) logger.error({ err: (err as Error).message }, 'Abi chat failed');
+        emit('error', { message: err instanceof AppError ? err.message : 'Abi could not answer that. Try again.' });
+      }
+    } finally {
+      clearInterval(heartbeat);
+      res.end();
     }
-    res.end();
   })
 );
 

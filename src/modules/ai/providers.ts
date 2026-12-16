@@ -36,6 +36,8 @@ export type Ask = {
   effort: 'low' | 'medium' | 'high';
   /** Set to stream: called with each piece of answer text as it arrives */
   onText?: (text: string) => void;
+  /** Aborted when the person stops waiting, e.g. closes the chat */
+  signal?: AbortSignal;
 };
 
 /** Rate-limited, down or returned nothing useful: the caller moves on to the next model */
@@ -127,9 +129,12 @@ const readStream = async (res: Response, onText: (text: string) => void): Promis
       onText(choice.delta.content);
     }
     for (const tc of choice.delta?.tool_calls ?? []) {
-      const at = (calls[tc.index ?? 0] ??= { function: { name: '', arguments: '' } });
+      // Some backends leave out the index and send each call whole; a new id then means a new call
+      const last = calls.length - 1;
+      const slot = tc.index ?? (tc.id && calls[last]?.id && calls[last]!.id !== tc.id ? last + 1 : Math.max(last, 0));
+      const at = (calls[slot] ??= { function: { name: '', arguments: '' } });
       if (tc.id) at.id = tc.id;
-      if (tc.function?.name) at.function!.name += tc.function.name;
+      if (tc.function?.name && !at.function!.name) at.function!.name = tc.function.name;
       if (tc.function?.arguments) at.function!.arguments += tc.function.arguments;
     }
   };
@@ -189,7 +194,7 @@ const openRouter = (tier: Tier): Provider => ({
           // Some free endpoints keep prompts; a site can refuse those at the cost of fewer free models
           ...(process.env.OPENROUTER_DENY_DATA_COLLECTION === 'true' ? { provider: { data_collection: 'deny' } } : {}),
         }),
-        signal: AbortSignal.timeout(120_000),
+        signal: ask.signal ? AbortSignal.any([ask.signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
       });
     } catch (err) {
       throw new ProviderBusy(`OpenRouter unreachable: ${(err as Error).message}`);
@@ -198,7 +203,13 @@ const openRouter = (tier: Tier): Provider => ({
     if ([400, 401, 403, 404, 422].includes(res.status)) throw setupError('OpenRouter', res.status);
     if (res.status === 429 || res.status === 402) pauseFree(res);
     const streamed = ask.onText && res.ok && res.headers.get('content-type')?.includes('text/event-stream');
-    const body = streamed ? await readStream(res, ask.onText!) : ((await res.json().catch(() => ({}))) as OpenAiResponse);
+    let body: OpenAiResponse;
+    try {
+      body = streamed ? await readStream(res, ask.onText!) : ((await res.json().catch(() => ({}))) as OpenAiResponse);
+    } catch (err) {
+      // The connection dropped or timed out partway through the answer
+      throw new ProviderBusy(`OpenRouter stream broke: ${(err as Error).message}`);
+    }
     const choice = body.choices?.[0];
     if (!res.ok || body.error || !choice?.message) throw new ProviderBusy(`OpenRouter ${res.status}: ${body.error?.message ?? 'no answer'}`);
     const calls = (choice.message.tool_calls ?? []).map((tc, i) => ({ id: tc.id || `call_${i}`, name: tc.function?.name ?? '', ...parseArgs(tc.function?.arguments) }));
@@ -269,7 +280,8 @@ const claude = (tier: Tier): Provider => ({
     let response: Anthropic.Beta.BetaMessage;
     try {
       // Streamed so long reports are not cut off by the SDK's request timeout
-      const stream = anthropicClient.beta.messages.stream({
+      const stream = anthropicClient.beta.messages.stream(
+        {
           model: CLAUDE_MODELS[tier],
           max_tokens: ask.maxTokens,
           system: ask.system,
@@ -280,7 +292,9 @@ const claude = (tier: Tier): Provider => ({
           cache_control: { type: 'ephemeral' },
           // Haiku has no server-side fallback; Sonnet falls back when it declines
           ...(tier === 'large' ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-        });
+        },
+        { signal: ask.signal },
+      );
       if (ask.onText) stream.on('text', ask.onText);
       response = await stream.finalMessage();
     } catch (err) {

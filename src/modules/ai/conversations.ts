@@ -79,7 +79,7 @@ export const listConversations = async (auth: AuthContext, query: z.infer<typeof
 export const getConversation = async (auth: AuthContext, id: string) => {
   const conversation = await own(auth, id);
   const messages = await select<MessageRow>(
-    `SELECT id, role, content, steps, sources, followups, complete, feedback, created_at FROM ai_messages WHERE conversation_id = :id ORDER BY created_at, role DESC`,
+    `SELECT id, role, content, steps, sources, followups, complete, feedback, created_at FROM ai_messages WHERE conversation_id = :id ORDER BY created_at`,
     { id }
   );
   return { ...toConversation(conversation), messages: messages.map(toMessage) };
@@ -97,61 +97,67 @@ export const deleteConversation = async (auth: AuthContext, id: string) => {
   await sequelize.query(`UPDATE ai_conversations SET deleted_at = NOW() WHERE id = :id`, { replacements: { id } });
 };
 
-/** Earlier turns for the model; a question that got no answer is left out so turns still alternate. */
-const historyOf = async (conversationId: string) => {
-  const rows = await select<{ role: 'user' | 'assistant'; content: string }>(
+/** The last turns, for the model; questions and answers are saved in pairs */
+const historyOf = (conversationId: string) =>
+  select<{ role: 'user' | 'assistant'; content: string }>(
     `SELECT role, content FROM (
-       SELECT role, content, created_at FROM ai_messages WHERE conversation_id = :conversationId ORDER BY created_at DESC, role LIMIT :limit
-     ) recent ORDER BY created_at, role DESC`,
+       SELECT role, content, created_at FROM ai_messages WHERE conversation_id = :conversationId ORDER BY created_at DESC LIMIT :limit
+     ) recent ORDER BY created_at`,
     { conversationId, limit: HISTORY_TURNS * 2 }
   );
-  return rows.filter((m, i) => (m.role === 'assistant' ? rows[i - 1]?.role === 'user' : rows[i + 1]?.role === 'assistant'));
-};
 
-export type Emit = (event: 'conversation' | 'step' | 'delta' | 'reset' | 'sources' | 'done', data: unknown) => void;
+export type Emit = (event: 'conversation' | 'step' | 'delta' | 'reset' | 'sources' | 'done' | 'error', data: unknown) => void;
 
 /**
- * Asks Abi in a conversation, starting one when there is no id. Progress goes out through emit as
- * it happens; the question and the answer are saved, so the chat is there after a reload.
+ * Asks Abi in a conversation, starting one when there is no id, and streams progress through emit.
+ * The question and its answer are saved together once the answer is written, so a refused,
+ * failed or stopped question leaves nothing behind.
  */
-export const sendMessage = async (auth: AuthContext, conversationId: string | null, input: MessageInput, emit: Emit) => {
-  const conversation = conversationId
-    ? await own(auth, conversationId)
-    : (
-        await select<ConversationRow>(
-          `INSERT INTO ai_conversations (user_id, title) VALUES (:userId, :title) RETURNING id, title, created_at, updated_at`,
-          { userId: auth.userId, title: titleFor(input.content) }
-        )
-      )[0]!;
-  emit('conversation', toConversation(conversation));
-
-  const history = await historyOf(conversation.id);
-  await sequelize.query(`INSERT INTO ai_messages (conversation_id, role, content) VALUES (:id, 'user', :content)`, {
-    replacements: { id: conversation.id, content: input.content },
-  });
-  await sequelize.query(`UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id`, { replacements: { id: conversation.id } });
-
+export const sendMessage = async (auth: AuthContext, conversationId: string | null, input: MessageInput, emit: Emit, signal?: AbortSignal) => {
+  const history = conversationId ? (await own(auth, conversationId), await historyOf(conversationId)) : [];
   const hooks: Hooks = {
     step: (label) => emit('step', { label }),
     text: (delta) => emit('delta', { text: delta }),
     reset: () => emit('reset', {}),
   };
-  const result = await answer(auth, [...history, { role: 'user', content: input.content }], input.page, hooks);
+  const result = await answer(auth, [...history, { role: 'user', content: input.content }], { page: input.page, hooks, signal });
 
-  const [saved] = await select<{ id: string }>(
-    `INSERT INTO ai_messages (conversation_id, role, content, steps, sources, model, complete)
-     VALUES (:id, 'assistant', :content, CAST(:steps AS jsonb), CAST(:sources AS jsonb), :model, :complete) RETURNING id`,
-    {
-      id: conversation.id,
-      content: result.text,
-      steps: JSON.stringify(result.steps),
-      sources: JSON.stringify(result.sources),
-      model: result.model,
-      complete: result.complete,
-    }
-  );
-  await sequelize.query(`UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id`, { replacements: { id: conversation.id } });
+  const saved = await sequelize.transaction(async (transaction) => {
+    const [conversation] = conversationId
+      ? await select<ConversationRow>(
+          `UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id RETURNING id, title, created_at, updated_at`,
+          { id: conversationId },
+          transaction
+        )
+      : await select<ConversationRow>(
+          `INSERT INTO ai_conversations (user_id, title) VALUES (:userId, :title) RETURNING id, title, created_at, updated_at`,
+          { userId: auth.userId, title: titleFor(input.content) },
+          transaction
+        );
+    const id = conversation!.id;
+    // The question is stamped a moment before the answer so the pair always reads in order
+    await sequelize.query(
+      `INSERT INTO ai_messages (conversation_id, role, content, created_at) VALUES (:id, 'user', :content, NOW() - INTERVAL '1 millisecond')`,
+      { replacements: { id, content: input.content }, transaction }
+    );
+    const [message] = await select<{ id: string }>(
+      `INSERT INTO ai_messages (conversation_id, role, content, steps, sources, model, complete)
+       VALUES (:id, 'assistant', :content, CAST(:steps AS jsonb), CAST(:sources AS jsonb), :model, :complete) RETURNING id`,
+      {
+        id,
+        content: result.text,
+        steps: JSON.stringify(result.steps),
+        sources: JSON.stringify(result.sources),
+        model: result.model,
+        complete: result.complete,
+      },
+      transaction
+    );
+    return { conversation: conversation!, messageId: message!.id };
+  });
+
+  emit('conversation', toConversation(saved.conversation));
   emit('sources', { sources: result.sources });
-  emit('done', { messageId: saved!.id, text: result.text, steps: result.steps, complete: result.complete });
-  return { conversationId: conversation.id, steps: result.steps };
+  emit('done', { messageId: saved.messageId, text: result.text, steps: result.steps, complete: result.complete });
+  return { conversationId: saved.conversation.id, steps: result.steps };
 };

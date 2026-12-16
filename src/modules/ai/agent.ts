@@ -9,8 +9,11 @@ import { assertCanAnswer, paidAllowed, recordUsage, WARN_AT, warnNearBudget } fr
 
 export { aiConfigured } from './providers';
 
-/** Live progress for a streamed chat: a lookup starting, answer text, or text to discard when a model gives up mid-answer. */
+/** Live progress for a streamed chat: a lookup starting, answer text, or a signal to discard the text shown so far. */
 export type Hooks = { step?: (label: string) => void; text?: (delta: string) => void; reset?: () => void };
+
+/** The person stopped waiting; nothing is answered or saved */
+export class Cancelled extends Error {}
 
 type Run = {
   auth: AuthContext;
@@ -21,6 +24,7 @@ type Run = {
   effort: 'low' | 'medium' | 'high';
   maxTokens: number;
   hooks?: Hooks;
+  signal?: AbortSignal;
 };
 
 const MAX_TURNS = 8;
@@ -60,30 +64,51 @@ const loop = async (run: Run) => {
   const steps: string[] = [];
   const sources = new Map<string, Source>();
   let model: string | null = null;
-  const end = (text: string, complete: boolean) => ({ text, steps: [...new Set(steps)], sources: [...sources.values()], model, complete });
   const hooks = run.hooks ?? {};
+  // Text streamed for the current turn; text a model wrote before asking for lookups is not the answer
+  let shown = '';
+  const clear = () => {
+    if (shown) hooks.reset?.();
+    shown = '';
+  };
+  const end = (text: string, complete: boolean) => {
+    if (hooks.text && text !== shown.trim()) {
+      clear();
+      hooks.text(text);
+    }
+    return { text, steps: [...new Set(steps)], sources: [...sources.values()], model, complete };
+  };
   let at = 0;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     let reply: Turn | null = null;
     while (!reply && at < chain.length) {
+      if (run.signal?.aborted) throw new Cancelled();
       const provider = chain[at]!;
       if (provider.paid && !paidAllowed({ ...budget, spentUsd, siteSpentUsd })) {
         at++;
         continue;
       }
-      let streamed = false;
       const onText = hooks.text
         ? (delta: string) => {
-            streamed = true;
+            shown += delta;
             hooks.text!(delta);
           }
         : undefined;
       try {
-        reply = await provider.complete({ system: run.system, messages, tools: definitions, maxTokens: run.maxTokens, effort: run.effort, onText });
+        reply = await provider.complete({
+          system: run.system,
+          messages,
+          tools: definitions,
+          maxTokens: run.maxTokens,
+          effort: run.effort,
+          onText,
+          signal: run.signal,
+        });
       } catch (err) {
+        if (run.signal?.aborted) throw new Cancelled();
         if (!(err instanceof ProviderBusy)) throw err;
-        if (streamed) hooks.reset?.();
+        clear();
         logger.info({ provider: provider.name, tier: run.tier, reason: err.message }, 'AI model busy, trying the next one');
         at++;
       }
@@ -107,6 +132,7 @@ const loop = async (run: Run) => {
       if (reply.stop === 'length') return end(`${reply.text}\n\n(The answer was cut short. Ask a narrower question for the rest.)`.trim(), false);
       return end(reply.text || 'I could not find an answer to that.', !!reply.text);
     }
+    clear();
 
     const calls = reply.calls;
     const labelOf = (name: string) => tools.find((t) => t.name === name)?.label ?? name;

@@ -34,12 +34,12 @@ export const downloadQuery = z.object({ format: z.enum(['docx', 'pdf']).default(
 
 export const messageBody = z.object({
   content: z.string().trim().min(1).max(4000),
-  /** The screen the question was asked from, e.g. by the side panel */
+  /** The app page the question was asked from, e.g. by the side panel; only a path, so no page text reaches the prompt */
   page: z
-    .object({
-      path: z.string().trim().regex(/^\/v2(\/[\w\-./]*)?$/, 'Not an app page').max(200),
-      title: z.string().trim().max(120).optional(),
-    })
+    .string()
+    .trim()
+    .max(120)
+    .regex(/^\/v2(\/[\w-]+)*\/?$/, 'Not an app page')
     .optional(),
 });
 export type MessageInput = z.infer<typeof messageBody>;
