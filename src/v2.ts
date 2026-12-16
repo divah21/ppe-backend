@@ -11,6 +11,7 @@ import { ensureEnumLabels, ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
+import { skipOwnStagesBackfill } from './modules/requests/service';
 
 // Cross-site requests never reach this router: the app-level CORS allowlist rejects any
 // Origin it does not know (403), and the session cookies are SameSite=Lax.
@@ -70,6 +71,11 @@ export const prepareV2 = async () => {
 /** Periodic upkeep for the long-running server (the API is a single PM2 fork). */
 export const startV2Maintenance = () => {
   if (configError) return;
+  // Requests already waiting on their own approver when the no-self-approval rule shipped
+  skipOwnStagesBackfill().then(
+    (n) => n && logger.info({ checked: n }, 'Checked open requests for own-request stages'),
+    (err) => logger.error({ err }, 'own-request backfill failed')
+  );
   setInterval(
     () => purgeStaleSessions().catch((err) => logger.error({ err }, 'auth session purge failed')),
     6 * 60 * 60 * 1000

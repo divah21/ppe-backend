@@ -47,12 +47,14 @@ const toRequest = (r: RequestRow) => ({
 });
 
 /** Oldest first: the requests that have waited longest for this user. */
-export const actionQueue = async (scope: Scope, statuses: readonly string[]) => {
+/** Requests waiting on the caller; never their own, which someone else must act on. */
+export const actionQueue = async (scope: Scope, statuses: readonly string[], employeeId: string | null) => {
   if (!statuses.length) return [];
   const s = scopeSql(scope, REQUEST_SECTION, REQUEST_DEPARTMENT);
   const rows = await select<RequestRow>(
-    `${REQUEST_ROWS} WHERE ${s.sql} AND r.status::text IN (:statuses) ORDER BY r.created_at ASC LIMIT :top`,
-    { ...s.replacements, statuses, top: TOP }
+    `${REQUEST_ROWS} WHERE ${s.sql} AND r.status::text IN (:statuses) AND r.employee_id IS DISTINCT FROM :me
+     ORDER BY r.created_at ASC LIMIT :top`,
+    { ...s.replacements, statuses, me: employeeId, top: TOP }
   );
   return rows.map(toRequest);
 };
