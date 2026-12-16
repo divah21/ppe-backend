@@ -77,13 +77,65 @@ class Writer {
     if (this.doc.y + height > this.bottom) this.newPage();
   }
 
-  rich(text: string, size: number, opts: Record<string, unknown> = {}, color = BODY) {
-    // Justified text drops a space that opens a continued run, so it ends the run before instead
-    const parts = boldRuns(safe(text)).map((p, i, all) => ({ ...p, text: (i > 0 ? p.text.replace(/^ +/, '') : p.text) + (/^ /.test(all[i + 1]?.text ?? '') ? ' ' : '') }));
-    this.doc.fontSize(size).fillColor(color);
-    parts.forEach((p, i) =>
-      this.doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').text(p.text, { lineGap: 3, ...opts, continued: i < parts.length - 1 }),
+  /**
+   * Justified lines of text with **bold** runs, laid out word by word because pdfkit, given runs of
+   * mixed fonts, puts a whole line's extra space at the join between them. A blank line is an
+   * empty entry.
+   */
+  lines(text: string, size: number, width: number) {
+    const font = (bold: boolean) => this.doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size);
+    // A word is the text between spaces; a bold run can start or end inside one, as in "**87%**."
+    type Word = { parts: Array<{ text: string; bold: boolean }>; width: number };
+    const space = font(false).widthOfString(' ');
+    const out: Array<{ words: Word[]; justify: boolean }> = [];
+    let line: Word[] = [];
+    let used = 0;
+    let word: Word = { parts: [], width: 0 };
+    const endLine = (justify: boolean) => {
+      out.push({ words: line, justify: justify && line.length > 1 });
+      line = [];
+      used = 0;
+    };
+    const endWord = () => {
+      if (!word.parts.length) return;
+      if (line.length && used + space + word.width > width) endLine(true);
+      used += (line.length ? space : 0) + word.width;
+      line.push(word);
+      word = { parts: [], width: 0 };
+    };
+    boldRuns(safe(text).replace(/\r/g, '')).forEach(({ text: run, bold }) =>
+      run.split(/( +|\n)/).forEach((piece) => {
+        if (piece === '\n') {
+          endWord();
+          endLine(false);
+        } else if (/^ +$/.test(piece)) endWord();
+        else if (piece) {
+          word.parts.push({ text: piece, bold });
+          word.width += font(bold).widthOfString(piece);
+        }
+      }),
     );
+    endWord();
+    if (line.length) endLine(false);
+    return { lines: out, space, lineHeight: font(false).currentLineHeight(true) + 3 };
+  }
+
+  rich(text: string, size: number, width: number, color = BODY) {
+    const { doc } = this;
+    const { lines, space, lineHeight } = this.lines(text, size, width);
+    const left = doc.x;
+    lines.forEach(({ words, justify }) => {
+      if (doc.y + lineHeight > this.bottom) this.newPage();
+      const gap = justify ? (width - words.reduce((n, w) => n + w.width, 0)) / (words.length - 1) : space;
+      let x = left;
+      words.forEach((w) => {
+        doc.x = x;
+        w.parts.forEach((p) => doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).fillColor(color).text(p.text, doc.x, doc.y, { lineBreak: false }));
+        x += w.width + gap;
+      });
+      doc.y += lineHeight;
+    });
+    doc.x = left;
   }
 
   /** A page of its own: the logo and organisation above, the title in the middle, document control below */
@@ -150,7 +202,7 @@ class Writer {
   paragraph(text: string) {
     this.room(30);
     this.doc.x = this.left;
-    this.rich(text, BODY_SIZE, { width: this.width, align: 'justify' });
+    this.rich(text, BODY_SIZE, this.width);
     this.doc.moveDown(0.7);
   }
 
@@ -161,7 +213,7 @@ class Writer {
       this.doc.font('Helvetica-Bold').fontSize(BODY_SIZE).fillColor(this.brand.accent).text(numbered ? `${i + 1}.` : '•', this.left + 4, y, { width: 16 });
       this.doc.y = y;
       this.doc.x = this.left + 20;
-      this.rich(item, BODY_SIZE, { width: this.width - 20, align: 'justify' });
+      this.rich(item, BODY_SIZE, this.width - 20);
       this.doc.moveDown(0.35);
     });
     this.doc.x = this.left;
@@ -265,7 +317,8 @@ class Writer {
     const { doc } = this;
     const t = TONES[tone];
     const inner = this.width - 24;
-    const h = (title ? doc.font('Helvetica-Bold').fontSize(9.5).heightOfString(safe(title), { width: inner }) + 3 : 0) + doc.font('Helvetica').fontSize(9.5).heightOfString(flat(text), { width: inner, lineGap: 3 }) + 18;
+    const body = this.lines(text, 9.5, inner);
+    const h = (title ? doc.font('Helvetica-Bold').fontSize(9.5).heightOfString(safe(title), { width: inner }) + 3 : 0) + body.lines.length * body.lineHeight + 18;
     this.room(h + 8);
     const y = doc.y;
     doc.rect(this.left, y, this.width, h).fill(t.fill);
@@ -273,7 +326,7 @@ class Writer {
     doc.x = this.left + 14;
     doc.y = y + 9;
     if (title) doc.font('Helvetica-Bold').fontSize(9.5).fillColor(t.text).text(safe(title), { width: inner }).moveDown(0.15);
-    this.rich(text, 9.5, { width: inner, align: 'justify' }, t.text);
+    this.rich(text, 9.5, inner, t.text);
     doc.y = y + h + 8;
     doc.x = this.left;
     doc.moveDown(0.3);
