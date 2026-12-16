@@ -51,9 +51,10 @@ const seedAdminUser = async () => {
     return;
   }
   
-  // Check if any admin user exists
+  // Only the columns used here: deploys seed before the API adds its newer columns
   const existingAdmin = await models.User.findOne({
     where: { roleId: adminRole.id },
+    attributes: ['id', 'username'],
   });
   
   if (existingAdmin) {
@@ -71,7 +72,9 @@ const seedAdminUser = async () => {
     employeeId: null,
     isActive: true,
   }, {
-    hooks: false, 
+    hooks: false,
+    fields: ['id', 'username', 'passwordHash', 'roleId', 'employeeId', 'isActive'],
+    returning: ['id', 'username'],
   });
   
   console.log(`   ✅ Created admin user: ${adminUser.username}`);
