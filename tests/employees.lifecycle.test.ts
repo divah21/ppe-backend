@@ -98,10 +98,10 @@ describe('employee exit, rehire and PPE transcript', () => {
     expect(res.body.error.code).toBe('INVALID_TRANSITION');
   });
 
-  it('keeps the status in step when v1 changes only isActive', async () => {
+  it('archives an employee v1 deactivates, and brings them back when reactivated', async () => {
     const row = (await models.Employee.findByPk(w.employees.empA2.id))!;
     await row.update({ isActive: false });
-    expect(row.employmentStatus).toBe('SUSPENDED');
+    expect(row).toMatchObject({ employmentStatus: 'EXITED', exitReason: 'other' });
     await row.update({ contractType: 'TERMINATED' });
     await row.update({ isActive: true });
     expect(row.employmentStatus).toBe('ACTIVE');
