@@ -3,9 +3,15 @@ import { audit, skipAudit } from '../../core/audit';
 import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
+import { localDay } from '../../core/dates';
+import { sheetPdf } from '../../core/pdf';
+import { generatedBy } from '../reports/service';
+import { streamWorkbook } from '../reports/xlsx';
 import { importEmployees } from './import';
+import { employeeTranscript } from './transcript';
+import { transcriptSheet } from './transcript-sheet';
 import { EDITOR_ROLES } from './policy';
-import { employeeBody, employeeListQuery, employeeOptionsQuery, employeeSummaryQuery, employeeUpdateBody, importBody, transferQuery } from './schemas';
+import { exitBody, transcriptQuery, employeeBody, employeeListQuery, employeeOptionsQuery, employeeSummaryQuery, employeeUpdateBody, importBody, transferQuery } from './schemas';
 import {
   createEmployee,
   employeeJobTypes,
@@ -17,6 +23,7 @@ import {
   previewTransfer,
   setEmployeeActive,
   updateEmployee,
+  exitEmployee,
 } from './service';
 import { models } from '../../core/db';
 import { notifyNextApprovers } from '../requests/notify';
@@ -112,12 +119,46 @@ router.post(
   })
 );
 
+router.get(
+  '/:id/transcript',
+  route(async (req, res) => {
+    const auth = getAuth(req);
+    const { format } = parse(transcriptQuery, req.query);
+    const transcript = await employeeTranscript(auth, parse(uuidParam, req.params).id);
+    if (format === 'json') return ok(res, transcript);
+    await audit(req, 'REPORT_EXPORT', 'Report', null, { report: 'ppe-transcript', employeeId: transcript.employee.id, format });
+    const sheet = transcriptSheet(transcript);
+    const name = `ppe-transcript_${transcript.employee.worksNumber}_${localDay(new Date())}`;
+    if (format === 'xlsx') return streamWorkbook(res, `${name}.xlsx`, generatedBy(auth), [sheet]);
+    const pdf = await sheetPdf(sheet, generatedBy(auth));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}.pdf"`);
+    return res.send(pdf);
+  })
+);
+
+router.post(
+  '/:id/exit',
+  requireRole(...EDITOR_ROLES),
+  route(async (req, res) => {
+    const input = parse(exitBody, req.body);
+    const result = await exitEmployee(getAuth(req), parse(uuidParam, req.params).id, input);
+    await audit(req, 'EMPLOYEE_EXIT', 'Employee', result.employee.id, {
+      ...input,
+      cancelledRequests: result.cancelledRequests,
+      closedAllocations: result.closedAllocations,
+    });
+    return ok(res, result);
+  })
+);
+
 router.post(
   '/:id/activate',
   requireRole(ROLES.ADMIN),
   route(async (req, res) => {
-    const { employee, changed } = await setEmployeeActive(getAuth(req), parse(uuidParam, req.params).id, true);
-    if (changed) await audit(req, 'ACTIVATE', 'Employee', employee.id);
+    const { employee, changed, rehired } = await setEmployeeActive(getAuth(req), parse(uuidParam, req.params).id, true);
+    // A rehire is its own event in the transcript; lifting a suspension is not
+    if (changed) await audit(req, rehired ? 'EMPLOYEE_REHIRE' : 'ACTIVATE', 'Employee', employee.id);
     else skipAudit(req);
     return ok(res, employee);
   })

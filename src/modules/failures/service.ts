@@ -8,6 +8,7 @@ import { allowedActions, canDo, employeeScope, scopedEmployee, sectionInclude, t
 import type { FailureInput, FailureListQuery, FailureStatus, ReplaceInput, ResolveInput, ReviewInput } from './schemas';
 import { CLOSED_STATUSES } from '../allocations/rules';
 
+import { assertEmployable } from '../employees/lifecycle';
 import { deductStock } from '../stock/ledger';
 
 const REJECTED = 'Rejected by SHEQ';
@@ -329,6 +330,7 @@ export const replaceFailure = (auth: AuthContext, id: string, input: ReplaceInpu
     });
     if (!stock) throw fieldError('stockId', 'Choose stock from the list');
     if (stock.ppeItemId !== row.ppeItemId) throw fieldError('stockId', 'This stock is for a different PPE item');
+    await assertEmployable(t, row.employeeId);
 
     const remaining = await deductStock(stock.id, input.quantity, { transaction: t, movement: { reason: 'Failure replacement', failureId: id } });
     if (remaining === null) {
@@ -360,6 +362,7 @@ export const replaceFailure = (auth: AuthContext, id: string, input: ReplaceInpu
         allocationType: 'replacement',
         status: 'active',
         replacementFrequency,
+        failureReportId: row.id,
         notes: `Replacement due to ${row.failureType} - ${tag}${input.notes ? `. ${input.notes}` : ''}`,
       },
       { transaction: t }

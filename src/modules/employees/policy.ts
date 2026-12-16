@@ -11,13 +11,15 @@ export const canEdit = (auth: AuthContext) =>
 /** v1 only lets an admin reactivate an employee. */
 export const canReactivate = (auth: AuthContext) => auth.role === ROLES.ADMIN;
 
-export type EmployeeAction = 'edit' | 'deactivate' | 'activate';
+export type EmployeeAction = 'edit' | 'deactivate' | 'activate' | 'exit';
 
-export const allowedActions = (auth: AuthContext, isActive: boolean): EmployeeAction[] => {
+/** Deactivate suspends; exit records that the person left; activate (admin) brings either back. */
+export const allowedActions = (auth: AuthContext, isActive: boolean, exited = false): EmployeeAction[] => {
   const actions: EmployeeAction[] = [];
   if (canEdit(auth)) {
     actions.push('edit');
     if (isActive) actions.push('deactivate');
+    if (!exited) actions.push('exit');
   }
   if (!isActive && canReactivate(auth)) actions.push('activate');
   return actions;

@@ -82,12 +82,54 @@ const Employee = sequelize.define('Employee', {
   isActive: {
     type: DataTypes.BOOLEAN,
     defaultValue: true
+  },
+  // ACTIVE | SUSPENDED | EXITED; isActive stays in step for older queries
+  employmentStatus: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: 'ACTIVE'
+  },
+  exitDate: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
+  exitReason: {
+    type: DataTypes.STRING(30),
+    allowNull: true
+  },
+  exitNote: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  exitedById: {
+    type: DataTypes.UUID,
+    allowNull: true
   }
 }, {
   tableName: 'employees',
   timestamps: true,
   underscored: false
 });
+
+/*
+ * v1 routes change isActive alone. Keep employmentStatus in step: reactivating clears an exit,
+ * deactivating suspends, and a TERMINATED contract means the person left. Code that sets
+ * employmentStatus itself (v2) is left alone.
+ */
+const syncEmploymentStatus = (e) => {
+  if (e.changed('employmentStatus')) return;
+  if (e.isNewRecord ? e.isActive === false : e.changed('isActive')) {
+    if (e.isActive) {
+      Object.assign(e, { employmentStatus: 'ACTIVE', exitDate: null, exitReason: null, exitNote: null, exitedById: null });
+    } else if (String(e.contractType ?? '').toUpperCase() === 'TERMINATED') {
+      Object.assign(e, { employmentStatus: 'EXITED', exitReason: 'contract-ended', exitDate: e.exitDate ?? new Date() });
+    } else {
+      e.employmentStatus = 'SUSPENDED';
+    }
+  }
+};
+Employee.addHook('beforeSave', syncEmploymentStatus);
+Employee.addHook('beforeBulkCreate', (rows) => rows.forEach(syncEmploymentStatus));
 
 // Virtual field for full name
 Employee.prototype.getFullName = function() {

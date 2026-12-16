@@ -163,7 +163,7 @@ export const listDemand = async (auth: AuthContext, q: DemandQuery) => {
       `SELECT x.ppe_item_id, to_char(x.created_at, 'YYYY-MM') AS month, SUM(x.quantity) AS qty, COUNT(*) AS n,
               COUNT(*) FILTER (WHERE x.status = 'active') AS active, COUNT(*) FILTER (WHERE x.status = 'expired') AS expired
        FROM allocations x ${deptJoin}
-       WHERE x.created_at >= :start AND x.created_at <= :end AND x.status IN ('active', 'expired', 'returned', 'not-required') ${deptWhere}
+       WHERE x.created_at >= :start AND x.created_at <= :end AND x.status IN ('active', 'expired', 'returned', 'not-required', 'closed-on-exit') ${deptWhere}
        GROUP BY 1, 2`,
       { type: QueryTypes.SELECT, replacements }
     ),

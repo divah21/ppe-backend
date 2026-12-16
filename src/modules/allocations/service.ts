@@ -16,6 +16,7 @@ import {
 } from './schemas';
 import type { z } from 'zod';
 
+import { assertEmployable } from '../employees/lifecycle';
 import { deductStock, restoreStock } from '../stock/ledger';
 
 const DAY_MS = 86_400_000;
@@ -440,6 +441,8 @@ export const renewAllocation = async (auth: AuthContext, id: string, input: Rene
     if (old.status === 'not-required') {
       throw new AppError('INVALID_TRANSITION', 'This item is no longer required for the employee’s role, so it is not renewed');
     }
+    if (old.status === 'closed-on-exit') throw new AppError('INVALID_TRANSITION', 'This item was closed when the employee left, so it is not renewed');
+    await assertEmployable(t, old.employeeId);
     const item = old.ppeItem as Row;
     const quantity = input.quantity ?? Number(old.quantity);
     const size: string | null = input.size ?? old.size ?? null;

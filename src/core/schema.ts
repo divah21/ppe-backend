@@ -117,6 +117,8 @@ export const ensureEnumLabels = async () => {
   await ensureEnumValues('enum_settings_category', CATEGORY_KEYS);
   // Held items a move made unnecessary; kept for history, out of renewals and compliance
   await ensureEnumValues('enum_allocations_status', ['not-required']);
+  // Held by someone who left: closed with the employee, kept for their transcript
+  await ensureEnumValues('enum_allocations_status', ['closed-on-exit']);
 };
 
 /*
@@ -254,3 +256,56 @@ export const ensureStockLedger = () =>
       `);
     }
   });
+
+/** Runs DDL that adds a column, once: skipped when the column already exists. */
+const addColumnOnce = (table: string, column: string, sql: string) =>
+  sequelize.transaction(async (t) => {
+    await sequelize.query(`SET LOCAL lock_timeout = '15s'`, { transaction: t });
+    const [state] = await sequelize.query<{ n: string }>(
+      `SELECT COUNT(*) AS n FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = :table AND column_name = :column`,
+      { replacements: { table, column }, type: QueryTypes.SELECT, transaction: t }
+    );
+    if (Number(state?.n) === 0) await sequelize.query(sql, { transaction: t });
+  });
+
+/*
+ * Employment status beside isActive (which most queries read and which stays in step):
+ * ACTIVE, SUSPENDED (deactivated, may return) or EXITED (left, with date and reason).
+ * Employees deactivated before this existed become SUSPENDED, or EXITED (and their held PPE closed)
+ * when their contract is TERMINATED.
+ */
+export const ensureEmployeeLifecycle = () =>
+  addColumnOnce(
+    'employees',
+    'employmentStatus',
+    `ALTER TABLE employees
+       ADD COLUMN "employmentStatus" VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+       ADD COLUMN "exitDate" DATE,
+       ADD COLUMN "exitReason" VARCHAR(30),
+       ADD COLUMN "exitNote" TEXT,
+       ADD COLUMN "exitedById" UUID;
+     -- v1 only had deactivate: a terminated contract means they left, anything else is a suspension
+     UPDATE employees SET "employmentStatus" = CASE WHEN upper("contractType") = 'TERMINATED' THEN 'EXITED' ELSE 'SUSPENDED' END,
+                          "exitReason" = CASE WHEN upper("contractType") = 'TERMINATED' THEN 'contract-ended' END
+      WHERE "isActive" = FALSE;
+     UPDATE allocations a SET status = 'closed-on-exit'
+       FROM employees e
+      WHERE e.id = a.employee_id AND e."employmentStatus" = 'EXITED' AND a.status IN ('active', 'expired');`
+  );
+
+/**
+ * Links a replacement to the failure report it replaced, for the transcript. Older replacements
+ * only named the report in their notes ("Failure Report #ab12cd34"), so they are matched from that once.
+ */
+export const ensureFailureLink = () =>
+  addColumnOnce(
+    'allocations',
+    'failure_report_id',
+    `ALTER TABLE allocations ADD COLUMN failure_report_id UUID REFERENCES failure_reports(id) ON DELETE SET NULL;
+     UPDATE allocations a SET failure_report_id = f.id
+       FROM failure_reports f
+      WHERE a.allocation_type = 'replacement' AND a.notes ~ 'Replacement due to .* - Failure Report #[0-9a-fA-F]{8}'
+        AND a.employee_id = f.employee_id
+        AND lower(substring(a.notes FROM 'Failure Report #([0-9a-fA-F]{8})')) = lower(left(f.id::text, 8));`
+  );

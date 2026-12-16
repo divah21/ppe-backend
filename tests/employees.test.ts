@@ -41,7 +41,7 @@ describe('GET /employees', () => {
       department: { id: w.mine.department.id },
       jobTitle: { id: w.jobTitle.id, name: `${fx.tag}-Fitter` },
       costCentre: { id: w.costCentre.id, code: `${fx.tag}-CC` },
-      allowedActions: ['edit', 'deactivate'],
+      allowedActions: ['edit', 'deactivate', 'exit'],
     });
     expect(res.body.data[0].passwordHash).toBeUndefined();
   });
@@ -318,7 +318,7 @@ describe('deactivate and activate', () => {
     const id = w.employees.a.id;
     const off = await write(w.agents.sectionRep, 'post', `${URL}/${id}/deactivate`);
     expect(off.status).toBe(200);
-    expect(off.body.data).toMatchObject({ isActive: false, allowedActions: ['edit'] });
+    expect(off.body.data).toMatchObject({ isActive: false, employmentStatus: 'SUSPENDED', allowedActions: ['edit', 'exit'] });
 
     const again = await write(w.agents.sectionRep, 'post', `${URL}/${id}/deactivate`);
     expect(again.status).toBe(200);

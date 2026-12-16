@@ -7,6 +7,7 @@ const { requireRole } = require('../../middlewares/role_middleware');
 const { auditLog } = require('../../middlewares/audit_middleware');
 const { sequelize } = require('../../database/db');
 const { deductStock } = require('../../helpers/stock_helper');
+const { refuseInactiveEmployee } = require('../../middlewares/employee_status_middleware');
 const { body, param } = require('express-validator');
 const { validate } = require('../../middlewares/validation_middleware');
 const { Op } = require('sequelize');
@@ -682,6 +683,7 @@ router.post(
   '/:id/reallocate',
   authenticate,
   requireRole('stores', 'admin'),
+  refuseInactiveEmployee('failure'),
   [
     param('id').isUUID().withMessage('Invalid failure report ID'),
     body('stockId').isUUID().withMessage('Stock ID is required for reallocation'),
@@ -743,6 +745,7 @@ router.post(
           allocationType: 'replacement',
           status: 'active',
           replacementFrequency,
+          failureReportId: report.id,
           notes: notes || `Replacement due to ${report.failureType} - Failure Report #${report.id.substring(0, 8)}`
         }, { transaction });
 

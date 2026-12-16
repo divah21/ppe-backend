@@ -159,7 +159,9 @@ export const importAllocations = async (auth: AuthContext, input: ImportInput) =
               const frequency = Number(item.replacementFrequency) || DEFAULT_FREQUENCY_MONTHS;
               const nextRenewalDate = new Date(issueDate);
               nextRenewalDate.setMonth(nextRenewalDate.getMonth() + frequency);
-              const status = nextRenewalDate <= new Date() ? 'expired' : 'active';
+              // History for someone who left is kept, but not as PPE they still hold
+              const status =
+                employee.employmentStatus === 'EXITED' ? 'closed-on-exit' : nextRenewalDate <= new Date() ? 'expired' : 'active';
               await models.Allocation.create(
                 {
                   employeeId: employee.id,

@@ -7,6 +7,7 @@ import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { conflict, fieldError, forbidden, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { logger } from '../../core/logger';
+import { closeOnExit, type ExitInput } from './lifecycle';
 import { allowedActions, employeeScope, sectionScope, sectionWithinScope } from './policy';
 import type { EmployeeInput, EmployeeUpdate, employeeListQuery, employeeOptionsQuery, TransferQuery } from './schemas';
 import {
@@ -67,6 +68,10 @@ export const toEmployee = (row: Row, auth: AuthContext) => {
     dateOfBirth: dateOnly(row.dateOfBirth),
     dateJoined: dateOnly(row.dateJoined),
     isActive: !!row.isActive,
+    employmentStatus: ((row.employmentStatus as string | null) ?? (row.isActive ? 'ACTIVE' : 'EXITED')) as 'ACTIVE' | 'SUSPENDED' | 'EXITED',
+    exit: row.exitDate || row.exitReason
+      ? { date: dateOnly(row.exitDate), reason: (row.exitReason as string | null) ?? null, note: (row.exitNote as string | null) ?? null }
+      : null,
     section: section ? { id: section.id as string, name: section.name as string } : null,
     department: department ? { id: department.id as string, name: department.name as string } : null,
     // Older records only carry the free-text job title
@@ -80,7 +85,7 @@ export const toEmployee = (row: Row, auth: AuthContext) => {
       : null,
     createdAt: row.createdAt as Date,
     updatedAt: row.updatedAt as Date,
-    allowedActions: allowedActions(auth, !!row.isActive),
+    allowedActions: allowedActions(auth, !!row.isActive, row.employmentStatus === 'EXITED'),
   };
 };
 
@@ -125,7 +130,8 @@ export const listEmployees = async (auth: AuthContext, q: z.infer<typeof employe
   if (q.departmentId) where.push({ sectionId: { [Op.in]: inDepartment(q.departmentId) } });
   if (q.sectionId) where.push({ sectionId: q.sectionId });
   if (q.jobTitleId) where.push({ jobTitleId: q.jobTitleId });
-  if (q.status) where.push({ isActive: q.status === 'active' });
+  if (q.status === 'active' || q.status === 'inactive') where.push({ isActive: q.status === 'active' });
+  else if (q.status) where.push({ employmentStatus: q.status.toUpperCase() });
   if (q.jobType) where.push(sequelize.where(literal(JOB_TYPE), q.jobType.toUpperCase()));
 
   const sorted = !!q.sort;
@@ -237,7 +243,7 @@ export const employeeLookups = async (auth: AuthContext) => {
   };
 };
 
-const findInScope = async (auth: AuthContext, id: string, t?: Transaction) => {
+export const findInScope = async (auth: AuthContext, id: string, t?: Transaction) => {
   const row = await models.Employee.findOne({
     where: { [Op.and]: [employeeScope(auth), { id }] },
     ...(t ? { transaction: t, lock: t.LOCK.UPDATE } : { include: INCLUDE }),
@@ -482,11 +488,29 @@ export const previewTransfer = async (auth: AuthContext, id: string, q: Transfer
 };
 
 export const setEmployeeActive = async (auth: AuthContext, id: string, isActive: boolean) => {
+  let rehired = false;
   const changed = await inTransaction(async (t) => {
     const row = await findInScope(auth, id, t);
     if (!!row.isActive === isActive) return false;
-    await row.update({ isActive }, { transaction: t });
+    rehired = isActive && row.employmentStatus === 'EXITED';
+    // Reactivating (including a rehire) clears the exit; deactivating suspends
+    await row.update(
+      isActive
+        ? { isActive, employmentStatus: 'ACTIVE', exitDate: null, exitReason: null, exitNote: null, exitedById: null }
+        : { isActive, employmentStatus: 'SUSPENDED' },
+      { transaction: t }
+    );
     return true;
   });
-  return { employee: toEmployee(await findInScope(auth, id), auth), changed };
+  return { employee: toEmployee(await findInScope(auth, id), auth), changed, rehired };
+};
+
+/** Records that the employee left, and closes what was open for them (lifecycle.closeOnExit). */
+export const exitEmployee = async (auth: AuthContext, id: string, input: ExitInput) => {
+  const result = await inTransaction(async (t) => {
+    const row = await findInScope(auth, id, t);
+    if (row.employmentStatus === 'EXITED') throw conflict('This employee has already left');
+    return closeOnExit(t, id, input, auth.userId);
+  });
+  return { employee: toEmployee(await findInScope(auth, id), auth), ...result };
 };

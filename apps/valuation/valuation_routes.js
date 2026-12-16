@@ -1413,7 +1413,7 @@ router.get('/analytics/demand-forecast', authenticate, authorize(['stores', 'adm
         [Sequelize.Op.gte]: startDate,
         [Sequelize.Op.lte]: endDate
       },
-      status: { [Sequelize.Op.in]: ['active', 'expired', 'returned', 'not-required'] }
+      status: { [Sequelize.Op.in]: ['active', 'expired', 'returned', 'not-required', 'closed-on-exit'] }
     };
 
     const employeeWhere = {};

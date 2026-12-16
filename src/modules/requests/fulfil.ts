@@ -7,6 +7,7 @@ import type { FulfilInput } from './schemas';
 import { STATUS_LABEL, lockRequest, requestNumber, type Transition } from './service';
 import { FULFILLABLE, FULFILLERS, OWN_REFUSAL, isOwnRequest, type RequestStatus } from './workflow';
 
+import { assertEmployable } from '../employees/lifecycle';
 import { deductStock } from '../stock/ledger';
 
 const invalid = (message: string) => new AppError('VALIDATION_FAILED', message, { fieldErrors: { items: [message] } });
@@ -48,6 +49,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
     if (auth.role !== ROLES.ADMIN && !FULFILLERS.includes(auth.role)) throw forbidden();
     const request = await lockRequest(auth, id, t);
     if (isOwnRequest(auth, request.employeeId)) throw forbidden(OWN_REFUSAL);
+    await assertEmployable(t, request.employeeId);
     const from = request.status as RequestStatus;
     if (!FULFILLABLE.includes(from)) {
       throw new AppError('INVALID_TRANSITION', `This request is ${STATUS_LABEL[from].toLowerCase()} and cannot be issued`);
