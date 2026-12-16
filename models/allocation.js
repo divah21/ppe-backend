@@ -44,7 +44,7 @@ const Allocation = sequelize.define('Allocation', {
     defaultValue: 'replacement'
   },
   status: {
-    type: DataTypes.ENUM('active', 'expired', 'replaced', 'returned'),
+    type: DataTypes.ENUM('active', 'expired', 'replaced', 'returned', 'not-required'),
     defaultValue: 'active'
   },
   notes: {

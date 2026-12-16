@@ -6,6 +6,7 @@ import { AppError, conflict, fieldError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import { allowedActions, canDo, employeeScope, scopedEmployee, sectionInclude, type FailureAction } from './policy';
 import type { FailureInput, FailureListQuery, FailureStatus, ReplaceInput, ResolveInput, ReviewInput } from './schemas';
+import { CLOSED_STATUSES } from '../allocations/rules';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const { deductStock } = require('../../../helpers/stock_helper') as {
@@ -14,7 +15,7 @@ const { deductStock } = require('../../../helpers/stock_helper') as {
 
 const REJECTED = 'Rejected by SHEQ';
 export const OPEN_STATUSES: FailureStatus[] = ['pending-sheq-review', 'sheq-approved', 'stores-processing'];
-const CLOSED_ALLOCATION = new Set(['replaced', 'returned']);
+const CLOSED_ALLOCATION = new Set(CLOSED_STATUSES);
 
 /** The short reference v1 writes into allocation notes, e.g. "Failure Report #1a2b3c4d". */
 const reference = (id: string) => id.substring(0, 8);

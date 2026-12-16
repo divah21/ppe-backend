@@ -4,7 +4,7 @@ import { AppError } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { importRow, type ImportRow } from './schemas';
 import { localToday, onboardEmployees } from './service';
-import { placementOf, recordTransfer } from './transfer';
+import { placementChanged, placementOf, recordTransfer, requiredItemIds, retireNotRequired } from './transfer';
 
 export interface ImportIssue {
   /** 0-based position in the submitted rows */
@@ -259,11 +259,18 @@ export const importEmployees = async (
         onboardEmployees(emailed).catch((err: unknown) => logger.warn({ err }, 'Onboarding emails after import failed'));
       });
     }
+    let itemsNotRequired = 0;
     for (const p of updates) {
-      const from = placementOf(p.existing!);
-      await p.existing!.update(p.values, { transaction: t });
-      await recordTransfer(t, p.existing!.id, from, placementOf(p.existing!), { actorId, departments: sectionDepartment });
+      const row = p.existing!;
+      const from = placementOf(row);
+      const moving = placementChanged(from, placementOf({ ...row.get({ plain: true }), ...p.values }));
+      // HR's file is the authority on the new role, so what the old role needed and the new one does not
+      // leaves renewals at once
+      const before = moving ? await requiredItemIds(t, row.id) : [];
+      await row.update(p.values, { transaction: t });
+      const moved = await recordTransfer(t, row.id, from, placementOf(row), { actorId, departments: sectionDepartment });
+      if (moved) itemsNotRequired += await retireNotRequired(t, row.id, { onlyItemIds: before });
     }
-    return { dryRun: false, valid: true, total: rows.length, ...counts(planned), skipped, errors: [] as ImportIssue[], warnings };
+    return { dryRun: false, valid: true, total: rows.length, ...counts(planned), itemsNotRequired, skipped, errors: [] as ImportIssue[], warnings };
   });
 };

@@ -6,6 +6,7 @@ import { PRICE_CTE, allocationCost } from '../budgets/spend';
 import { filterSql, scopeOf } from '../../core/scope';
 import { awaitingRenewal, dueSql } from './rules';
 import type { AllocationListQuery, ComplianceQuery, EmployeeSummaryQuery, TemplateQuery } from './schemas';
+import { settingValue } from '../settings/service';
 
 const DAY_MS = 86_400_000;
 const EXPIRING_DAYS = 30;
@@ -145,19 +146,32 @@ export const employeeSummaries = async (auth: AuthContext, q: EmployeeSummaryQue
 /*
  * Compliance: what an employee's PPE matrix (section plus job title) requires against what they hold.
  * A required item is current when its latest issue is not yet due for renewal, expired when it is,
- * and missing when it was never issued.
+ * and missing when it was never issued. An item a move made newly required (not in the matrix of the
+ * placement before the employee's first move in the grace period) is settling instead of missing, and
+ * left out of the rate, until the grace period ends.
  */
 const complianceCte = (where: string) => `
   WITH emp AS (
     SELECT e.id, e."worksNumber" AS works_number, e."firstName" AS first_name, e."lastName" AS last_name,
            e."sectionId" AS section_id, e."jobTitleId" AS job_title_id, jt."ppeCategoryId" AS category_id, e."isActive", s.name AS section_name,
-           COALESCE(jt.name, e."jobTitle") AS job_title
+           COALESCE(jt.name, e."jobTitle") AS job_title,
+           mv.from_section_id, mv.from_job_title_id, fjt."ppeCategoryId" AS from_category_id
     FROM employees e
     JOIN sections s ON s.id = e."sectionId"
     LEFT JOIN job_titles jt ON jt.id = e."jobTitleId"
+    LEFT JOIN LATERAL (
+      SELECT t.from_section_id, t.from_job_title_id FROM employee_transfers t
+      WHERE t.employee_id = e.id AND t.changed_at > NOW() - make_interval(days => :grace)
+      ORDER BY t.changed_at ASC LIMIT 1
+    ) mv ON TRUE
+    LEFT JOIN job_titles fjt ON fjt.id = mv.from_job_title_id
     ${where}
   ), req AS (
-    SELECT emp.id AS employee_id, r.ppe_item_id FROM emp CROSS JOIN LATERAL (${REQUIRED('emp')}) r
+    SELECT emp.id AS employee_id, r.ppe_item_id,
+           emp.from_section_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM (${REQUIRED('old')}) o WHERE o.ppe_item_id = r.ppe_item_id) AS fresh
+    FROM emp
+    CROSS JOIN LATERAL (${REQUIRED('emp')}) r
+    CROSS JOIN LATERAL (SELECT emp.from_section_id AS section_id, emp.from_job_title_id AS job_title_id, emp.from_category_id AS category_id) old
   ), held AS (
     SELECT DISTINCT ON (a.employee_id, a.ppe_item_id) a.employee_id, a.ppe_item_id, ${DUE} AS due
     FROM allocations a
@@ -166,19 +180,22 @@ const complianceCte = (where: string) => `
     WHERE a.status IN ('active', 'expired')
     ORDER BY a.employee_id, a.ppe_item_id, a.issue_date DESC, a.created_at DESC
   ), per AS (
-    SELECT emp.*,
-           COUNT(r.ppe_item_id) AS required,
+    SELECT emp.id, emp.works_number, emp.first_name, emp.last_name, emp.section_id, emp.section_name, emp.job_title,
+           COUNT(r.ppe_item_id) AS matrix_items,
+           COUNT(*) FILTER (WHERE r.ppe_item_id IS NOT NULL AND NOT x.settling) AS required,
            COUNT(*) FILTER (WHERE h.due >= NOW()) AS current,
-           COUNT(*) FILTER (WHERE r.ppe_item_id IS NOT NULL AND h.employee_id IS NULL) AS missing,
+           COUNT(*) FILTER (WHERE r.ppe_item_id IS NOT NULL AND h.employee_id IS NULL AND NOT x.settling) AS missing,
+           COUNT(*) FILTER (WHERE x.settling) AS settling_items,
            COUNT(*) FILTER (WHERE h.due < NOW()) AS expired
     FROM emp
     LEFT JOIN req r ON r.employee_id = emp.id
     LEFT JOIN held h ON h.employee_id = r.employee_id AND h.ppe_item_id = r.ppe_item_id
-    GROUP BY emp.id, emp.works_number, emp.first_name, emp.last_name, emp.section_id, emp.job_title_id, emp.category_id, emp."isActive", emp.section_name, emp.job_title
+    CROSS JOIN LATERAL (SELECT COALESCE(r.fresh AND h.employee_id IS NULL, FALSE) AS settling) x
+    GROUP BY emp.id, emp.works_number, emp.first_name, emp.last_name, emp.section_id, emp.section_name, emp.job_title
   ), rated AS (
     SELECT per.*,
            CASE WHEN required = 0 THEN NULL ELSE ROUND(100.0 * current / required) END AS rate,
-           CASE WHEN required = 0 THEN 'no-matrix' WHEN current = required THEN 'full' WHEN current = 0 THEN 'none' ELSE 'partial' END AS level
+           CASE WHEN matrix_items = 0 THEN 'no-matrix' WHEN current = required THEN 'full' WHEN current = 0 THEN 'none' ELSE 'partial' END AS level
     FROM per
   )`;
 
@@ -212,7 +229,8 @@ export const compliance = async (auth: AuthContext, q: ComplianceQuery) => {
     ) x
     ${filtered ? 'WHERE :level IS NULL OR level = :level' : ''}
     ORDER BY ${order}, id ${limit}`;
-  const params = { ...replacements, level: q.level ?? null, ...pageWindow(q) };
+  const grace = Number(await settingValue('allocation', 'transferGraceDays'));
+  const params = { ...replacements, level: q.level ?? null, grace, ...pageWindow(q) };
   const rows = await select<Record<string, string | number | null>>(sql('LIMIT :limit OFFSET :offset'), params);
   // An empty page (past the end, or no one at this level) has no row to carry the totals
   const totals = rows[0] ?? (await select<Record<string, string | number | null>>(sql('LIMIT 1', false), params))[0];
@@ -231,6 +249,7 @@ export const compliance = async (auth: AuthContext, q: ComplianceQuery) => {
       required: Number(r.required),
       current: Number(r.current),
       missing: Number(r.missing),
+      settling: Number(r.settling_items),
       expired: Number(r.expired),
       rate: r.rate === null ? null : Number(r.rate),
       level: r.level as 'full' | 'partial' | 'none' | 'no-matrix',

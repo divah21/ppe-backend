@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { listQuery } from '../../core/http';
+import { requestItemBody } from '../requests/schemas';
 
 export const EMPLOYEE_SORTS = ['name', 'worksNumber', 'section', 'dateJoined', 'createdAt'] as const;
 
@@ -72,6 +73,10 @@ export type EmployeeInput = z.infer<typeof employeeBody>;
 export const employeeUpdateBody = employeeBody.extend({
   // Admin only: also move user accounts that managed the old section or department
   moveAccounts: z.boolean().default(false),
+  /** On a move: held items the new role no longer needs, to mark not-required */
+  notRequiredItemIds: z.array(z.string().uuid()).max(200).default([]),
+  /** On a move: items the new role needs, to raise a request for straight away */
+  raiseItems: z.array(requestItemBody.omit({ reason: true })).max(50).default([]),
 });
 
 export type EmployeeUpdate = z.infer<typeof employeeUpdateBody>;

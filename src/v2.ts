@@ -7,7 +7,7 @@ import { configError } from './core/config';
 import { errorHandler, notFoundHandler } from './core/errors';
 import { sequelize } from './core/db';
 import { logger } from './core/logger';
-import { ensureSettingCategories, ensureTransferSchema } from './core/schema';
+import { ensureEnumLabels, ensureTransferSchema } from './core/schema';
 import type { V2Module } from './core/module';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
@@ -58,7 +58,7 @@ export const createV2Router = () => {
 export const prepareV2 = async () => {
   // v1 records transfers too, so this runs even when v2 itself is not configured
   await ensureTransferSchema();
-  await ensureSettingCategories();
+  await ensureEnumLabels();
   // The v1 sign-in reads these too
   await ensureMfaTables();
   if (configError) return;

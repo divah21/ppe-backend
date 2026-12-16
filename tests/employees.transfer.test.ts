@@ -148,6 +148,8 @@ describe('employee transfer', () => {
       requestsMoved: 2,
       requestsRestarted: 1,
       accountsMoved: 1,
+      notRequired: 0,
+      requestId: null,
     });
 
     const inHod = (await models.Request.findByPk(w.inHod.id))!;

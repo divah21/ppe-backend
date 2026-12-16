@@ -146,6 +146,14 @@ const toItem = (
   isDue: !next || next.getTime() <= Date.now(),
 });
 
+/** Whether each item comes in sizes, and the sizes to offer, for choosing one before raising a request. */
+export const sizeChoices = async (ppeItemIds: string[]) => {
+  if (ppeItemIds.length === 0) return new Map<string, { hasSizeVariants: boolean; sizes: string[] }>();
+  const items = await models.PPEItem.findAll({ where: { id: ppeItemIds }, attributes: ITEM_ATTRIBUTES });
+  const sizes = await sizesFor(items);
+  return new Map(items.map((p) => [p.id as string, { hasSizeVariants: !!p.hasSizeVariants, sizes: sizes.get(p.id) ?? [] }]));
+};
+
 /** The active PPE catalogue, for emergency issues to visitors who have no matrix. */
 export const requestCatalogue = async () => {
   const items = await activeCatalogue();
