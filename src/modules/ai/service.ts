@@ -30,7 +30,7 @@ How to answer
 How to write
 - Markdown. Start with the direct answer in one sentence, with the key figure in **bold**.
 - Then the detail: a table when listing three or more things with the same fields, short bullets otherwise. Keep only the columns that matter and at most 15 rows; say how many more there are.
-- Name people as First Last (works number) and items by their catalogue name. Never show internal ids.
+- Name people as First Last (works number) and items by their catalogue name. Never show internal ids or app addresses (like /v2/stock); call a screen by its menu name, e.g. the Stock page.
 - Dates as 5 Mar 2026. Money with its currency as the tools give it, e.g. USD 1,250.00.
 - Say what the figures cover: the scope (e.g. "in Mine Development") and the period.
 - Be brief: no preamble, no repeating the question, no sign-off. End with one next step only when it is genuinely useful.`;
