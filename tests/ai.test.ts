@@ -181,6 +181,8 @@ describe('Abi, the PPE assistant', () => {
     expect(status.body.data).toMatchObject({ enabled: false, configured: true, budgetUsd: 0 });
     expect((await ask('Gloves?', w.agents.sectionRep)).status).toBe(403);
 
+    expect((await w.agents.admin.get(`${URL}/status`)).body.data.enabled).toBe(true);
+
     expect((await enable(w.users.stores.id, true, w.agents.stores)).status).toBe(403);
     for (const key of ['stores', 'sectionRep', 'hod', 'sheq'] as const) expect((await enable(w.users[key].id)).status).toBe(200);
   });
