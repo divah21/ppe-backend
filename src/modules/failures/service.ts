@@ -8,10 +8,7 @@ import { allowedActions, canDo, employeeScope, scopedEmployee, sectionInclude, t
 import type { FailureInput, FailureListQuery, FailureStatus, ReplaceInput, ResolveInput, ReviewInput } from './schemas';
 import { CLOSED_STATUSES } from '../allocations/rules';
 
-/* eslint-disable-next-line @typescript-eslint/no-require-imports */
-const { deductStock } = require('../../../helpers/stock_helper') as {
-  deductStock: (stockId: string, quantity: number, opts: { transaction: Transaction }) => Promise<number | null>;
-};
+import { deductStock } from '../stock/ledger';
 
 const REJECTED = 'Rejected by SHEQ';
 export const OPEN_STATUSES: FailureStatus[] = ['pending-sheq-review', 'sheq-approved', 'stores-processing'];
@@ -333,7 +330,7 @@ export const replaceFailure = (auth: AuthContext, id: string, input: ReplaceInpu
     if (!stock) throw fieldError('stockId', 'Choose stock from the list');
     if (stock.ppeItemId !== row.ppeItemId) throw fieldError('stockId', 'This stock is for a different PPE item');
 
-    const remaining = await deductStock(stock.id, input.quantity, { transaction: t });
+    const remaining = await deductStock(stock.id, input.quantity, { transaction: t, movement: { reason: 'Failure replacement', failureId: id } });
     if (remaining === null) {
       throw new AppError(
         'INSUFFICIENT_STOCK',

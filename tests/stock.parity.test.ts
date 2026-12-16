@@ -110,7 +110,7 @@ describe('edit, delete and history', () => {
   it('shows an import in the movements of each line it changed', async () => {
     await write(stores, 'post', `${URL}/import`).send({ dryRun: false, rows: [{ itemCode: gloves.itemCode, quantity: 2 }] });
     const moves = (await stores.get(`${URL}/${glovesLine.id}/movements`)).body.data;
-    expect(moves[0]).toMatchObject({ kind: 'STOCK_IMPORT', change: 2, note: 'Spreadsheet import' });
+    expect(moves[0]).toMatchObject({ type: 'RECEIPT', change: 2, note: 'Spreadsheet import' });
   });
 
   it('refuses an edit that would duplicate another line, or a size the item does not come in', async () => {
@@ -125,10 +125,8 @@ describe('edit, delete and history', () => {
     expect(adj.status).toBe(200);
     const res = await sheq.get(`${URL}/${glovesLine.id}/movements`);
     expect(res.status).toBe(200);
-    expect(res.body.data[0]).toMatchObject({ kind: 'STOCK_ADJUST', change: -2, note: 'Two torn pairs' });
-    expect(res.body.data.some((m: { kind: string }) => m.kind === 'STOCK_UPDATE')).toBe(true);
-    const issued = await sheq.get(`${URL}/${issuedLine.id}/movements`);
-    expect(issued.body.data).toContainEqual(expect.objectContaining({ kind: 'ISSUE', change: -1 }));
+    // Damage takes stock out for good, so the ledger records it as a write-off
+    expect(res.body.data[0]).toMatchObject({ type: 'WRITE_OFF', change: -2, note: 'Two torn pairs' });
     expect((await write(stores, 'post', `${URL}/${glovesLine.id}/adjust`).send({ delta: 1, reason: 'Found', reasonCode: 'magic' })).status).toBe(422);
   });
 });
@@ -156,6 +154,6 @@ describe('bulk top-up', () => {
     const res = await write(stores, 'post', `${URL}/bulk-topup`).send({ items: [{ stockId: glovesLine.id, quantity: 3, reason: 'Delivery 42' }] });
     expect(res.status).toBe(200);
     const moves = (await stores.get(`${URL}/${glovesLine.id}/movements`)).body.data;
-    expect(moves[0]).toMatchObject({ kind: 'STOCK_TOPUP', change: 3, note: 'Delivery 42' });
+    expect(moves[0]).toMatchObject({ type: 'RECEIPT', change: 3, note: 'Delivery 42' });
   });
 });

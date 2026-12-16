@@ -5,6 +5,7 @@ import { importTransaction } from '../../core/import';
 import { parseIssueDate } from '../allocations/import';
 import { GENDERS, type StockImportInput } from './schemas';
 import { genderMatch } from './service';
+import { noteMovement } from './ledger';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
 const { validateRequestedSize } = require('../../../middlewares/size_validation') as {
@@ -126,6 +127,7 @@ export const importStock = async (input: StockImportInput) => {
         if (existing) {
           const previous = Number(existing.quantity);
           const replace = input.updateExisting;
+          await noteMovement({ type: replace ? 'ADJUST' : 'RECEIPT', reason: replace ? 'Spreadsheet import (quantity replaced)' : 'Spreadsheet import' }, { transaction: t });
           const next = replace ? r.quantity : previous + r.quantity;
           await existing.update(
             {
@@ -142,6 +144,7 @@ export const importStock = async (input: StockImportInput) => {
           report[replace ? 'updated' : 'added'] += 1;
           report.lines.push({ row, stockId: existing.id, item: item.name, action: replace ? 'updated' : 'added', previousQuantity: previous, newQuantity: next });
         } else {
+          await noteMovement({ type: 'RECEIPT', reason: 'Spreadsheet import' }, { transaction: t });
           const created = await models.Stock.create(
             {
               ppeItemId: item.id,

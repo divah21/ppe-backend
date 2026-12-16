@@ -4,11 +4,9 @@ import { AppError, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import type { AdjustInput, BulkTopupInput, StockCreateInput, StockListQuery, StockUpdateInput } from './schemas';
 
+import { adjustmentType, deductStock, noteMovement, restoreStock } from './ledger';
+
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { deductStock, restoreStock } = require('../../../helpers/stock_helper') as {
-  deductStock: (id: string, qty: number, o?: { transaction?: Transaction }) => Promise<number | null>;
-  restoreStock: (id: string, qty: number, o?: { transaction?: Transaction }) => Promise<number | null>;
-};
 const { validateRequestedSize } = require('../../../middlewares/size_validation') as {
   validateRequestedSize: (item: Row, size: unknown) => Promise<{ valid: boolean; message?: string }>;
 };
@@ -265,6 +263,7 @@ export const createStock = async (input: StockCreateInput) => {
     assertExpected(input.expectedQuantity, existing ? Number(existing.quantity) : 0);
 
     if (!existing) {
+      await noteMovement({ type: 'RECEIPT', reason: 'New stock line' }, { transaction: t });
       const row = await models.Stock.create(
         {
           ...variant,
@@ -311,7 +310,7 @@ export const createStock = async (input: StockCreateInput) => {
       { transaction: t }
     );
     const previousQuantity = Number(existing.quantity);
-    const quantity = input.quantity > 0 ? await restoreStock(existing.id, input.quantity, { transaction: t }) : previousQuantity;
+    const quantity = input.quantity > 0 ? await restoreStock(existing.id, input.quantity, { transaction: t, movement: { reason: 'Stock received' } }) : previousQuantity;
     if (quantity === null) throw notFound('Stock line');
     return { id: existing.id as string, merged: true, previousQuantity, quantity };
   });
@@ -319,16 +318,17 @@ export const createStock = async (input: StockCreateInput) => {
   return { ...result, stock: toStock((await models.Stock.findByPk(result.id, { include: [includeItem] }))!) };
 };
 
-export const adjustStock = async (id: string, { delta, expectedQuantity }: AdjustInput) => {
+export const adjustStock = async (id: string, { delta, expectedQuantity, reason, reasonCode }: AdjustInput) => {
   const change = await inTransaction(async (t) => {
     const row = await lockStock(id, t);
     if (!row) throw notFound('Stock line');
     const previousQuantity = Number(row.quantity);
     assertExpected(expectedQuantity, previousQuantity);
+    const movement = { type: adjustmentType(reasonCode), reason };
     const quantity =
       delta < 0
-        ? await deductStock(id, -delta, { transaction: t })
-        : await restoreStock(id, delta, { transaction: t });
+        ? await deductStock(id, -delta, { transaction: t, movement })
+        : await restoreStock(id, delta, { transaction: t, movement });
     if (quantity === null) {
       throw new AppError(
         'INSUFFICIENT_STOCK',
@@ -341,7 +341,7 @@ export const adjustStock = async (id: string, { delta, expectedQuantity }: Adjus
   return { ...change, stock: await getStock(id) };
 };
 
-export const bulkTopup = async ({ items }: BulkTopupInput) =>
+export const bulkTopup = async ({ items, reason: batchReason }: BulkTopupInput) =>
   inTransaction(async (t) => {
     const ids = items.map((i) => i.stockId);
     // Lock in a stable order so two overlapping batches cannot deadlock
@@ -369,7 +369,7 @@ export const bulkTopup = async ({ items }: BulkTopupInput) =>
     const results = [];
     for (const { stockId, quantity, reason } of items) {
       const row = found.get(stockId)!;
-      const next = await restoreStock(stockId, quantity, { transaction: t });
+      const next = await restoreStock(stockId, quantity, { transaction: t, movement: { reason: reason || batchReason } });
       if (next === null) throw notFound('Stock line');
       await models.Stock.update({ lastRestocked: now }, { where: { id: stockId }, transaction: t });
       results.push({ stockId, previousQuantity: Number(row.quantity), addedQuantity: quantity, newQuantity: next, reason });
@@ -429,37 +429,6 @@ export const checkTopup = async ({ items }: BulkTopupInput) => {
   const ids = items.map((i) => i.stockId);
   const found = new Set((await models.Stock.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['id'] })).map((r) => r.id as string));
   return { missing: ids.filter((id) => !found.has(id)) };
-};
-
-/** Receipts, adjustments and issues on one line, newest first, from the audit log and allocations. */
-export const stockMovements = async (id: string) => {
-  if (!(await models.Stock.count({ where: { id } }))) throw notFound('Stock line');
-  const rows = await sequelize.query<{ kind: string; at: Date; who: string | null; change: string | null; balance: string | null; note: string | null; ref: string | null }>(
-    `SELECT l.action AS kind, l.created_at AS at, u.username AS who,
-            COALESCE(l.meta->>'delta', l.meta->>'quantity', l.changes->>'delta', l.changes->>'quantity') AS change,
-            COALESCE(l.meta->>'newQuantity', l.changes->>'newQuantity') AS balance,
-            COALESCE(l.meta->>'reason', l.changes->>'reason') AS note, NULL AS ref
-     FROM audit_logs l LEFT JOIN users u ON u.id = l.user_id
-     WHERE l.entity_type = 'Stock' AND l.entity_id = :id AND l.action LIKE 'STOCK%'
-     UNION ALL
-     SELECT 'ISSUE', a.created_at, u.username, (-a.quantity)::text, NULL,
-            concat(e."firstName", ' ', e."lastName", ' (', e."worksNumber", ')'), a.id::text
-     FROM allocations a
-     LEFT JOIN employees e ON e.id = a.employee_id
-     LEFT JOIN users u ON u.id = a.issued_by_id
-     WHERE a.stock_id = :id
-     ORDER BY at DESC
-     LIMIT 100`,
-    { replacements: { id }, type: QueryTypes.SELECT }
-  );
-  return rows.map((r) => ({
-    kind: r.kind,
-    at: new Date(r.at).toISOString(),
-    by: r.who,
-    change: r.change === null ? null : Number(r.change),
-    balance: r.balance === null ? null : Number(r.balance),
-    note: r.note,
-  }));
 };
 
 // Approved by everyone and waiting for stores to issue: demand that is certain

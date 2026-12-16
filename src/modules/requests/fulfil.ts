@@ -7,10 +7,7 @@ import type { FulfilInput } from './schemas';
 import { STATUS_LABEL, lockRequest, requestNumber, type Transition } from './service';
 import { FULFILLABLE, FULFILLERS, OWN_REFUSAL, isOwnRequest, type RequestStatus } from './workflow';
 
-/* eslint-disable-next-line @typescript-eslint/no-require-imports */
-const { deductStock } = require('../../../helpers/stock_helper') as {
-  deductStock: (stockId: string, quantity: number, opts: { transaction: unknown }) => Promise<number | null>;
-};
+import { deductStock } from '../stock/ledger';
 
 const invalid = (message: string) => new AppError('VALIDATION_FAILED', message, { fieldErrors: { items: [message] } });
 
@@ -103,7 +100,7 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
       const quantity = Math.min(line.quantity, left);
       if (quantity <= 0) continue;
 
-      const remaining = await deductStock(stock.id, quantity, { transaction: t });
+      const remaining = await deductStock(stock.id, quantity, { transaction: t, movement: { requestId: request.id as string } });
       if (remaining === null) {
         const fresh = await models.Stock.findByPk(stock.id, { attributes: ['quantity'], transaction: t });
         throw new AppError(

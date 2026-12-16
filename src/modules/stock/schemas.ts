@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { listQuery } from '../../core/http';
+import { MOVEMENT_TYPES } from './ledger';
+import { isoDate, listQuery } from '../../core/http';
 
 export const stockListQuery = listQuery(['quantity', 'item', 'value'], {
   category: z.string().trim().max(100).optional(),
@@ -8,6 +9,16 @@ export const stockListQuery = listQuery(['quantity', 'item', 'value'], {
   lowStock: z.enum(['true', 'false']).optional(),
 });
 export type StockListQuery = z.infer<typeof stockListQuery>;
+
+export const movementListQuery = listQuery(['at'], {
+  type: z.enum(MOVEMENT_TYPES).optional(),
+  ppeItemId: z.string().uuid().optional(),
+  userId: z.string().uuid().optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  format: z.enum(['json', 'xlsx']).default('json'),
+});
+export type MovementListQuery = z.infer<typeof movementListQuery>;
 
 const optionalText = (max: number) =>
   z
