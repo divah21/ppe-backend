@@ -7,6 +7,7 @@ import { inApp, notify, userIdsWithRole } from '../notifications/store';
 import { send } from '../requests/notify';
 import type { MoveDecision, MoveInput, MoveListQuery } from './schemas';
 import { findEmployee, findInScope, noticeArrival } from './service';
+import { EDITOR_ROLES } from './policy';
 import { placementOf, recordTransfer } from './transfer';
 
 const mail = require('../../../helpers/email_helper') as {
@@ -21,7 +22,7 @@ const mail = require('../../../helpers/email_helper') as {
  */
 
 /** Who may ask: the people who manage the employee today (admins move people directly) */
-export const MOVE_ASKERS = [ROLES.SECTION_REP, ROLES.DEPARTMENT_REP, ROLES.HOD] as const;
+export const MOVE_ASKERS = EDITOR_ROLES;
 
 const PAGE_LINK = '/v2/employees/moves';
 
