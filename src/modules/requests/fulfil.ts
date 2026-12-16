@@ -372,13 +372,14 @@ export const setBackOrders = (auth: AuthContext, id: string, input: BackOrderInp
     }
     const items = await models.RequestItem.findAll({ where: { requestId: id }, transaction: t });
     const byId = new Map(items.map((i) => [i.id as string, i]));
-    const changed: Array<{ requestItemId: string; backOrdered: boolean }> = [];
+    const changed: Array<{ requestItemId: string; backOrdered: boolean; newly: boolean }> = [];
     for (const line of input.items) {
       const item = byId.get(line.requestItemId);
       if (!item) throw invalid('One of the items is not on this request');
       if (line.backOrdered && Number(item.approvedQuantity ?? 0) >= Number(item.quantity)) throw invalid('This item has already been issued in full');
+      const newly = line.backOrdered && !item.backOrdered;
       await item.update({ backOrdered: line.backOrdered, backOrderNote: line.backOrdered ? line.note : null }, { transaction: t });
-      changed.push({ requestItemId: item.id as string, backOrdered: line.backOrdered });
+      changed.push({ requestItemId: item.id as string, backOrdered: line.backOrdered, newly });
     }
     return { requestId: id, employeeId: (request.employeeId as string | null) ?? null, changed };
   });

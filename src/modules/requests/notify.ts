@@ -1,6 +1,9 @@
 import { config } from '../../core/config';
 import { models, type Row } from '../../core/db';
+import { isEnabled } from '../../core/features';
 import { logger } from '../../core/logger';
+import { notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
+import { settingValue } from '../settings/service';
 import type { IssuedLine } from './fulfil';
 import { requestNumber } from './service';
 
@@ -18,12 +21,25 @@ const mail = require('../../../helpers/email_helper') as {
 const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** Runs after the response is decided; a mail failure is logged and never reaches the caller. */
+const APPROVAL_MAILS = new Set(['hod-review', 'stores-review']);
+
+/** Emails after the response is decided, if Admin > Settings allows; a failure is logged and never reaches the caller. */
 const send = (label: string, fn: () => Promise<unknown>) => {
   if (config.env === 'test') return;
   setImmediate(() => {
-    fn().catch((err) => logger.error({ err, label }, 'Request notification failed'));
+    (async () => {
+      if (!(await settingValue('notifications', 'emailNotifications'))) return;
+      if (APPROVAL_MAILS.has(label) && !(await settingValue('notifications', 'approvalRequests'))) return;
+      await fn();
+    })().catch((err) => logger.error({ err, label }, 'Request notification failed'));
   });
+};
+
+/** Writes in-app notices without holding up the response; nothing is looked up while the feature is off. */
+const inApp = (fn: () => Promise<unknown>) => {
+  void (async () => {
+    if (await isEnabled('inAppNotifications')) await fn();
+  })().catch((err) => logger.error({ err }, 'In-app notification failed'));
 };
 
 const loadRequest = (id: string) =>
@@ -111,18 +127,21 @@ export const notifyStores = (requestId: string, approverId: string) =>
     await mail.sendRequestApprovedToStores(requestFor(r), employeeOf(r), await actorName(approverId), emails);
   });
 
-export const notifyRejected = (requestId: string, rejectorId: string, reason: string) =>
+export const notifyRejected = (requestId: string, rejectorId: string, reason: string) => {
+  noticeRejected(requestId, rejectorId, reason);
   send('rejected', async () => {
     const r = await loadRequest(requestId);
     const employee = r && employeeOf(r);
     if (!r || !employee?.email) return;
     await mail.sendRequestRejectedEmail(requestFor(r), employee, await actorName(rejectorId), esc(reason));
   });
+};
 
 type Outstanding = Array<{ ppeName: string; quantity: number; size: string | null }>;
 
 /** Stores issued: tell the employee (when they have an email) and their section reps, as v1 does. */
-export const notifyIssued = (requestId: string, issued: IssuedLine[], outstanding: Outstanding) =>
+export const notifyIssued = (requestId: string, actorId: string, issued: IssuedLine[], outstanding: Outstanding) => {
+  noticeIssued(requestId, actorId, issued, outstanding);
   send('issued', async () => {
     const r = await loadRequest(requestId);
     if (!r) return;
@@ -151,9 +170,88 @@ export const notifyIssued = (requestId: string, issued: IssuedLine[], outstandin
       for (const res of results) if (res.status === 'rejected') logger.error({ err: res.reason, label: 'issued' }, 'Request notification failed');
     });
   });
+};
 
-/** Emails whoever approves the request next, when it has just reached their stage. */
+/** The people a request belongs to: who raised it, the employee's own account and their section reps. */
+const requestPeople = async (r: Row) => {
+  const [own, reps] = await Promise.all([
+    userIdsForEmployees([r.employeeId]),
+    userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null }),
+  ]);
+  return [r.requestedById as string | null, ...own, ...reps];
+};
+
+const whoFor = (r: Row) => {
+  if (r.kind === 'DEPARTMENT') return 'the department store';
+  if (r.targetEmployee) return `${r.targetEmployee.firstName} ${r.targetEmployee.lastName}`.trim();
+  return (r.visitorName as string | null) ?? 'a visitor';
+};
+
+const noticeFor = (r: Row, type: string, title: string, body?: string | null): Notice => ({
+  type,
+  title: `${requestNumber(r.id)}: ${title}`,
+  body,
+  link: `/v2/requests/${r.id}`,
+  entityType: 'request',
+  entityId: r.id,
+});
+
+const describe = (lines: Array<{ quantity: number; ppeName: string; size?: string | null }>) =>
+  lines.map((l) => `${l.quantity} × ${l.ppeName}${l.size ? ` (${l.size})` : ''}`).join(', ');
+
+/** Tells whoever approves the request next, when it has just reached their stage. */
 export const notifyNextApprovers = (id: string, status: string, actorId: string) => {
   if (status === 'hod-review') notifyHods(id);
-  if (status === 'stores-review') notifyStores(id, actorId);
+  else if (status === 'stores-review') notifyStores(id, actorId);
+  else if (status !== 'pending') return;
+  inApp(async () => {
+    const r = await loadRequest(id);
+    if (!r) return;
+    const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
+    const approvers =
+      status === 'pending'
+        ? await userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null })
+        : status === 'hod-review'
+          ? await userIdsWithRole('hod', { departmentId })
+          : await userIdsWithRole('stores');
+    const title = `${r.isEmergencyVisitor ? 'Emergency: ' : ''}PPE for ${whoFor(r)} needs your approval`;
+    await notify(approvers, noticeFor(r, 'request.approval', title, r.comment), actorId);
+  });
 };
+
+/** Rejected: tell the people the request belongs to. */
+const noticeRejected = (id: string, actorId: string, reason: string) =>
+  inApp(async () => {
+    const r = await loadRequest(id);
+    if (r) await notify(await requestPeople(r), noticeFor(r, 'request.rejected', `PPE for ${whoFor(r)} was rejected`, reason), actorId);
+  });
+
+/** Issued in full or in part, or moved into a department store. */
+const noticeIssued = (id: string, actorId: string, issued: IssuedLine[], outstanding: Outstanding) =>
+  inApp(async () => {
+    const r = await loadRequest(id);
+    if (!r || issued.length === 0) return;
+    if (r.kind === 'DEPARTMENT') {
+      const departmentId = (r.departmentId as string | null) ?? null;
+      const keepers = (await Promise.all([userIdsWithRole('hod', { departmentId }), userIdsWithRole('department-rep', { departmentId })])).flat();
+      const notice = noticeFor(r, 'request.transferred', 'Stock sent to the department store', describe(issued));
+      return notify([r.requestedById, ...keepers], notice, actorId);
+    }
+    const notice = outstanding.length
+      ? noticeFor(r, 'request.partial', `Part of the PPE for ${whoFor(r)} is ready to collect`, `${describe(issued)}. Still to come: ${describe(outstanding)}`)
+      : noticeFor(r, 'request.ready', `PPE for ${whoFor(r)} is ready to collect`, describe(issued));
+    await notify(await requestPeople(r), notice, actorId);
+  });
+
+/** Stores marked lines back-ordered: the people waiting hear what is delayed. */
+export const noticeBackOrdered = (id: string, actorId: string, requestItemIds: string[]) =>
+  inApp(async () => {
+    if (requestItemIds.length === 0) return;
+    const r = await loadRequest(id);
+    if (!r) return;
+    const lines = (r.items as Row[])
+      .filter((i) => requestItemIds.includes(i.id))
+      .map((i) => `${i.ppeItem?.name ?? 'PPE item'}${i.backOrderNote ? `: ${i.backOrderNote}` : ''}`)
+      .join(', ');
+    await notify(await requestPeople(r), noticeFor(r, 'request.back-ordered', `Some PPE for ${whoFor(r)} is on back-order`, lines), actorId);
+  });
