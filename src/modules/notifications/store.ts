@@ -1,4 +1,4 @@
-import { Op, QueryTypes } from 'sequelize';
+import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { isEnabled } from '../../core/features';
 import { models, sequelize } from '../../core/db';
 import { logger } from '../../core/logger';
@@ -58,7 +58,17 @@ export const notify = async (userIds: Array<string | null | undefined>, notice: 
   }
 };
 
+/** Marks notices about things that no longer need anyone's action as read, e.g. approvals once decided. */
+export const settleNotices = async (type: string, entityIds: string[], transaction?: Transaction) => {
+  if (entityIds.length === 0) return;
+  await sequelize.query(`UPDATE notifications SET read_at = NOW() WHERE type = :type AND entity_id IN (:entityIds) AND read_at IS NULL`, {
+    replacements: { type, entityIds },
+    transaction,
+  });
+};
+
 /** Active users with any of these roles, optionally narrowed to a section or department. */
+
 export const userIdsWithRole = async (role: string | string[], where: { sectionId?: string | null; departmentId?: string | null } = {}) => {
   const scope = Object.fromEntries(Object.entries(where).filter(([, v]) => v !== undefined));
   if (Object.values(scope).some((v) => v === null)) return [];

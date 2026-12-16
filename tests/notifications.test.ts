@@ -23,6 +23,16 @@ const noticeOf = (agent: Agent, type: string, requestId: string) =>
     { timeout: 3000, interval: 100 }
   );
 
+/** An approval notice is settled (marked read) once the request has moved past that approver. */
+const settled = (agent: Agent, requestId: string) =>
+  vi.waitFor(
+    async () => {
+      const found = ((await agent.get(URL)).body.data as Notice[]).find((n) => n.type === 'request.approval' && n.link === `/v2/requests/${requestId}`);
+      if (!found?.read) throw new Error('approval notice still unread');
+    },
+    { timeout: 3000, interval: 100 }
+  );
+
 beforeAll(async () => {
   await prepareV2();
   // The switch is read once and cached for 30 seconds, which covers this file
@@ -53,10 +63,13 @@ describe('in-app notifications', () => {
     expect((await write(w.agents.hod, 'post', `${REQUESTS}/${requestId}/approve`).send({})).status).toBe(200);
     await noticeOf(w.agents.stores, 'request.approval', requestId);
     expect((await w.agents.hod.get(URL)).body.data.filter((n: Notice) => n.type === 'request.approval')).toHaveLength(1);
+    await settled(w.agents.hod, requestId);
+    expect((await noticeOf(w.agents.stores, 'request.approval', requestId)).read).toBe(false);
   });
 
   it('tells the requester about back-orders and what is ready to collect', async () => {
     expect((await write(w.agents.stores, 'post', `${REQUESTS}/${requestId}/approve`).send({})).status).toBe(200);
+    await settled(w.agents.stores, requestId);
     const detail = await w.agents.stores.get(`${REQUESTS}/${requestId}`);
     const line = (id: string) => detail.body.data.items.find((i: { ppeItem: { id: string } }) => i.ppeItem.id === id).id;
 

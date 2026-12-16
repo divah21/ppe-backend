@@ -454,6 +454,7 @@ export const ensureNotifications = () =>
     );
     CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
+    CREATE INDEX IF NOT EXISTS notifications_unread_entity_idx ON notifications (entity_id, type) WHERE read_at IS NULL;
   `);
 
 /** Email kinds a user has switched off for themselves; the site-wide email settings still apply first. */

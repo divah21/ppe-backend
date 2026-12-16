@@ -2,7 +2,7 @@ import { config } from '../../core/config';
 import { QueryTypes } from 'sequelize';
 import { models, sequelize, type Row } from '../../core/db';
 import { logger } from '../../core/logger';
-import { inApp, notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
+import { inApp, notify, settleNotices, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
 import { settingValue } from '../settings/service';
 import type { IssuedLine } from './fulfil';
 import { requestNumber } from './service';
@@ -22,6 +22,8 @@ const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const APPROVAL_MAILS = new Set(['hod-review', 'stores-review']);
+/** Stages whose approvers get an in-app notice. */
+const NOTICED_STAGES = ['pending', 'hod-review', 'stores-review'];
 
 /** Emails after the response is decided, if Admin > Settings allows; a failure is logged and never reaches the caller. */
 export const send = (label: string, fn: () => Promise<unknown>) => {
@@ -216,32 +218,41 @@ const noticeFor = (r: Row, type: string, title: string, body?: string | null): N
 const describe = (lines: Array<{ quantity: number; ppeName: string; size?: string | null }>) =>
   lines.map((l) => `${l.quantity} × ${l.ppeName}${l.size ? ` (${l.size})` : ''}`).join(', ');
 
-/** Tells whoever approves the request next, when it has just reached their stage. */
+/** Settled even while in-app notices are off, so none is left unread once switched back on. */
+const settleApprovals = (id: string) =>
+  settleNotices('request.approval', [id]).catch((err) => logger.error({ err }, 'Settling approval notices failed'));
+
+/** Tells whoever approves the request next, when it has just reached their stage; earlier approval notices are settled. */
 export const notifyNextApprovers = (id: string, status: string, actorId: string) => {
   if (status === 'hod-review') notifyHods(id);
   else if (status === 'stores-review') notifyStores(id, actorId);
-  else if (status !== 'pending') return;
-  inApp(async () => {
-    const r = await loadRequest(id);
-    if (!r) return;
-    const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
-    const approvers =
-      status === 'pending'
-        ? await userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null })
-        : status === 'hod-review'
-          ? await userIdsWithRole('hod', { departmentId })
-          : await userIdsWithRole('stores');
-    const title = `${r.isEmergencyVisitor ? 'Emergency: ' : ''}PPE for ${whoFor(r)} needs your approval`;
-    await notify(approvers, noticeFor(r, 'request.approval', title, r.comment), actorId);
+  void settleApprovals(id).then(() => {
+    if (!NOTICED_STAGES.includes(status)) return;
+    inApp(async () => {
+      const r = await loadRequest(id);
+      // Already approved or cancelled again: a notice now would never be settled
+      if (!r || r.status !== status) return;
+      const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
+      const approvers =
+        status === 'pending'
+          ? await userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null })
+          : status === 'hod-review'
+            ? await userIdsWithRole('hod', { departmentId })
+            : await userIdsWithRole('stores');
+      const title = `${r.isEmergencyVisitor ? 'Emergency: ' : ''}PPE for ${whoFor(r)} needs your approval`;
+      await notify(approvers, noticeFor(r, 'request.approval', title, r.comment), actorId);
+    });
   });
 };
 
 /** Rejected: tell the people the request belongs to. */
-const noticeRejected = (id: string, actorId: string, reason: string) =>
+const noticeRejected = (id: string, actorId: string, reason: string) => {
+  void settleApprovals(id);
   inApp(async () => {
     const r = await loadRequest(id);
     if (r) await notify(await requestPeople(r), noticeFor(r, 'request.rejected', `PPE for ${whoFor(r)} was rejected`, reason), actorId);
   });
+};
 
 /** Issued in full or in part, or moved into a department store. */
 const noticeIssued = (id: string, actorId: string, issued: IssuedLine[], outstanding: Outstanding) =>

@@ -7,6 +7,7 @@ import { HELD_STATUSES } from '../allocations/rules';
 import { sizeChoices } from '../requests/eligibility';
 import { requestNumber, skipOwnStages } from '../requests/service';
 import { CREATORS, IN_APPROVAL, OPEN, STAGES, type RequestStatus } from '../requests/workflow';
+import { settleNotices } from '../notifications/store';
 
 /*
  * What follows an employee when their section, department or job title changes.
@@ -93,6 +94,7 @@ export const recordTransfer = async (
       { status: 'pending', ...CLEARED_STAGES },
       { where: { id: restarting.map((r) => r.id) }, transaction: t }
     );
+    await settleNotices('request.approval', restarting.map((r) => r.id as string), t);
     [requestsMoved] = await models.Request.update(
       { sectionId: to.sectionId, departmentId: toDept },
       { where: { employeeId, status: OPEN }, transaction: t }
