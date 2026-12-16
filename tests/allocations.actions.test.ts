@@ -221,6 +221,10 @@ describe('POST /api/v2/allocations/:id/renew', () => {
 });
 
 describe('POST /api/v2/allocations/import', () => {
+  // Recent issue dates, so the imported rows stay within their life whenever the test runs
+  const parts = (d: Date) => [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')];
+  const [y1, m1, d1] = parts(monthsAgo(1));
+  const [y2, m2, d2] = parts(monthsAgo(2));
   const body = (dryRun: boolean, extra: Record<string, unknown> = {}) => ({
     dryRun,
     defaultSectionId: section.id,
@@ -230,7 +234,7 @@ describe('POST /api/v2/allocations/import', () => {
         lastName: 'Imported',
         worksNumber: employee.worksNumber,
         ppeItems: [
-          { itemName: unsized.name.toUpperCase(), issueDate: '2025/12/10', quantity: 2 },
+          { itemName: unsized.name.toUpperCase(), issueDate: `${y1}/${m1}/${d1}`, quantity: 2 },
           { itemName: `${fx.tag} unknown thing`, issueDate: '2025-01-01', quantity: 1 },
           { itemName: unsized.name, issueDate: '01/01/2999', quantity: 1 },
         ],
@@ -239,7 +243,7 @@ describe('POST /api/v2/allocations/import', () => {
         firstName: 'New',
         lastName: `${fx.tag}`,
         worksNumber: `${fx.tag}-new`,
-        ppeItems: [{ itemName: `${fx.tag}-I1`, issueDate: '10/02/2026', quantity: 1 }],
+        ppeItems: [{ itemName: `${fx.tag}-I1`, issueDate: `${d2}/${m2}/${y2}`, quantity: 1 }],
       },
     ],
     ...extra,
@@ -270,8 +274,8 @@ describe('POST /api/v2/allocations/import', () => {
     await trackImported();
     expect(res.status).toBe(201);
     expect(res.body.data.created).toEqual([
-      expect.objectContaining({ row: 1, quantity: 2, issueDate: '2025-12-10', status: 'active' }),
-      expect.objectContaining({ row: 2, issueDate: '2026-02-10', status: 'active' }),
+      expect.objectContaining({ row: 1, quantity: 2, issueDate: `${y1}-${m1}-${d1}`, status: 'active' }),
+      expect.objectContaining({ row: 2, issueDate: `${y2}-${m2}-${d2}`, status: 'active' }),
     ]);
 
     const again = await write(stores, 'post', '/api/v2/allocations/import').send(body(false));
