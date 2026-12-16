@@ -59,7 +59,7 @@ describe('GET /employees', () => {
       expect(widened.body.data).toEqual([]);
     }
     const hodRes = await w.agents.hod.get(URL).query({ q: fx.tag });
-    expect(hodRes.body.data[0].allowedActions).toEqual([]);
+    expect(hodRes.body.data[0].allowedActions).toEqual(['edit', 'deactivate', 'exit']);
   });
 
   it('searches by full name and works number', async () => {
@@ -244,8 +244,8 @@ describe('POST /employees', () => {
     expect(fields).toEqual(expect.arrayContaining(['worksNumber', 'firstName', 'lastName', 'sectionId', 'email', 'gender', 'phoneNumber']));
   });
 
-  it('forbids roles v1 does not allow', async () => {
-    for (const agent of [w.agents.hod, w.agents.sheq, w.agents.stores]) {
+  it('forbids roles that do not manage employees', async () => {
+    for (const agent of [w.agents.sheq, w.agents.stores]) {
       expect((await write(agent, 'post', URL).send(body())).status).toBe(403);
     }
     expect((await request(app).post(URL).set('Origin', 'http://localhost:3000').send(body())).status).toBe(401);
@@ -286,7 +286,30 @@ describe('PUT /employees/:id', () => {
 
   it('validates and gates by role', async () => {
     expect((await write(w.agents.admin, 'put', `${URL}/${w.employees.b.id}`).send({ firstName: '' })).status).toBe(422);
-    expect((await write(w.agents.hod, 'put', `${URL}/${w.employees.b.id}`).send(full())).status).toBe(403);
+    expect((await write(w.agents.stores, 'put', `${URL}/${w.employees.b.id}`).send(full())).status).toBe(403);
+  });
+
+  it('lets the HOD and admin move people between sections of the department', async () => {
+    const sectionOf = async () => (await w.agents.admin.get(`${URL}/${w.employees.b.id}`)).body.data.section?.id;
+    expect((await write(w.agents.hod, 'put', `${URL}/${w.employees.b.id}`).send(full({ sectionId: w.mine.section.id }))).status).toBe(200);
+    expect(await sectionOf()).toBe(w.mine.section.id);
+    expect((await write(w.agents.admin, 'put', `${URL}/${w.employees.b.id}`).send(full())).status).toBe(200);
+    expect(await sectionOf()).toBe(w.sectionB.id);
+    // Another department goes through the receiving HOD's acceptance instead
+    expect((await write(w.agents.hod, 'put', `${URL}/${w.employees.b.id}`).send(full({ sectionId: w.other.section.id }))).status).toBe(422);
+  });
+
+  it('does not let a manager deactivate or exit their own record', async () => {
+    const me = (await w.agents.hod.get('/api/v2/auth/me')).body.data;
+    await models.User.update({ employeeId: w.employees.b.id }, { where: { id: me.id ?? me.user?.id } });
+    try {
+      const row = (await w.agents.hod.get(`${URL}/${w.employees.b.id}`)).body.data;
+      expect(row.allowedActions).toEqual(['edit']);
+      expect((await write(w.agents.hod, 'post', `${URL}/${w.employees.b.id}/deactivate`).send({})).status).toBe(403);
+      expect((await write(w.agents.hod, 'post', `${URL}/${w.employees.b.id}/exit`).send({ date: '2026-12-01', reason: 'resigned' })).status).toBe(403);
+    } finally {
+      await models.User.update({ employeeId: null }, { where: { id: me.id ?? me.user?.id } });
+    }
   });
 
   it('checks the job title against the section, but keeps an older cross-section link editable', async () => {

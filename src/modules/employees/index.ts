@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { audit, skipAudit } from '../../core/audit';
 import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
+import { forbidden } from '../../core/errors';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
 import { localDay } from '../../core/dates';
@@ -10,7 +11,7 @@ import { streamWorkbook } from '../reports/xlsx';
 import { importEmployees } from './import';
 import { employeeTranscript } from './transcript';
 import { transcriptSheet } from './transcript-sheet';
-import { EDITOR_ROLES } from './policy';
+import { EDITOR_ROLES, isOwnRecord } from './policy';
 import { MOVE_ASKERS, acceptMove, askToMove, cancelMove, declineMove, listMoves, moveTargets } from './moves';
 import { moveBody, moveDecisionBody, moveListQuery, exitBody, transcriptQuery, employeeBody, employeeListQuery, employeeOptionsQuery, employeeSummaryQuery, employeeUpdateBody, importBody, transferQuery } from './schemas';
 import {
@@ -163,7 +164,9 @@ router.post(
   '/:id/deactivate',
   requireRole(...EDITOR_ROLES),
   route(async (req, res) => {
-    const { employee, changed } = await setEmployeeActive(getAuth(req), parse(uuidParam, req.params).id, false);
+    const { id } = parse(uuidParam, req.params);
+    if (isOwnRecord(getAuth(req), id)) throw forbidden('You cannot deactivate your own employee record');
+    const { employee, changed } = await setEmployeeActive(getAuth(req), id, false);
     if (changed) await audit(req, 'DEACTIVATE', 'Employee', employee.id);
     else skipAudit(req);
     return ok(res, employee);
@@ -193,7 +196,9 @@ router.post(
   requireRole(...EDITOR_ROLES),
   route(async (req, res) => {
     const input = parse(exitBody, req.body);
-    const result = await exitEmployee(getAuth(req), parse(uuidParam, req.params).id, input);
+    const { id } = parse(uuidParam, req.params);
+    if (isOwnRecord(getAuth(req), id)) throw forbidden('You cannot record your own exit');
+    const result = await exitEmployee(getAuth(req), id, input);
     await audit(req, 'EMPLOYEE_EXIT', 'Employee', result.employee.id, {
       ...input,
       cancelledRequests: result.cancelledRequests,
