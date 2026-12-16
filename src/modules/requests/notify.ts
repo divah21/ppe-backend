@@ -1,5 +1,6 @@
 import { config } from '../../core/config';
-import { models, type Row } from '../../core/db';
+import { QueryTypes } from 'sequelize';
+import { models, sequelize, type Row } from '../../core/db';
 import { logger } from '../../core/logger';
 import { inApp, notify, userIdsForEmployees, userIdsWithRole, type Notice } from '../notifications/store';
 import { settingValue } from '../settings/service';
@@ -36,8 +37,8 @@ export const send = (label: string, fn: () => Promise<unknown>) => {
 
 /** Writes in-app notices without holding up the response; nothing is looked up while the feature is off. */
 
-const loadRequest = (id: string) =>
-  models.Request.findByPk(id, {
+const loadRequest = async (id: string) => {
+  const r = await models.Request.findByPk(id, {
     include: [
       {
         model: models.Employee,
@@ -50,9 +51,21 @@ const loadRequest = (id: string) =>
           },
         ],
       },
+      { model: models.Department, as: 'department', attributes: ['name'] },
+      { model: models.Section, as: 'section', attributes: ['name'] },
       { model: models.RequestItem, as: 'items', include: [{ model: models.PPEItem, as: 'ppeItem', attributes: ['name'] }] },
     ],
   });
+  // Visitors recorded on the Visitors page keep their name there, not on the request
+  if (r?.visitorId && !r.visitorName) {
+    const [v] = await sequelize.query<{ name: string }>(`SELECT name FROM visitors WHERE id = :id`, {
+      replacements: { id: r.visitorId },
+      type: QueryTypes.SELECT,
+    });
+    r.setDataValue('visitorName', v?.name ?? null);
+  }
+  return r;
+};
 
 const usersWithRole = async (role: string, where: Record<string, unknown> = {}) => {
   const r = await models.Role.findOne({ where: { name: role } });
@@ -63,16 +76,26 @@ const usersWithRole = async (role: string, where: Record<string, unknown> = {}) 
   });
 };
 
-const employeeOf = (r: Row) => {
+/** Who the request is for; bulk requests stock a department store and visitor requests have no employee. */
+export const employeeOf = (r: Row) => {
   const e = r.targetEmployee;
-  return {
-    firstName: esc(e?.firstName ?? 'Visitor'),
-    lastName: esc(e?.lastName ?? ''),
-    worksNumber: esc(e?.worksNumber ?? 'N/A'),
-    email: (e?.email as string | null) ?? null,
-    section: esc(e?.section?.name ?? 'N/A'),
-    department: esc(e?.section?.department?.name ?? 'N/A'),
-  };
+  if (e) {
+    return {
+      firstName: esc(e.firstName),
+      lastName: esc(e.lastName),
+      worksNumber: esc(e.worksNumber ?? 'N/A'),
+      email: (e.email as string | null) ?? null,
+      section: esc(e.section?.name ?? 'N/A'),
+      department: esc(e.section?.department?.name ?? 'N/A'),
+    };
+  }
+  const department = esc(r.department?.name ?? 'N/A');
+  const section = esc(r.section?.name ?? 'N/A');
+  if (r.kind === 'DEPARTMENT') {
+    return { firstName: department, lastName: 'store', worksNumber: 'Department stock', email: null, section, department };
+  }
+  const visitor = r.visitorName as string | null | undefined;
+  return { firstName: esc(visitor ?? 'Visitor'), lastName: visitor ? '(visitor)' : '', worksNumber: 'Visitor', email: null, section, department };
 };
 
 const requestFor = (r: Row) => ({
