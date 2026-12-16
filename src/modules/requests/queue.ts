@@ -11,7 +11,7 @@ import { FULFILLABLE } from './workflow';
 // judged against what all of them owe together.
 const LINES = `(SELECT COUNT(*) AS open_lines,
                        COUNT(*) FILTER (WHERE COALESCE((SELECT SUM(st.quantity) FROM stocks st
-                                                        WHERE st.ppe_item_id = o.ppe_item_id AND ${sizeMatchSql('o.size')}), 0)
+                                                        WHERE st.ppe_item_id = o.ppe_item_id AND NOT st.quarantined AND ${sizeMatchSql('o.size')}), 0)
                                               >= o.owed_together) AS ready_lines,
                        COALESCE(BOOL_OR(o.back_ordered), FALSE) AS back_ordered
                   FROM (SELECT ri.ppe_item_id, ri.size, ri.back_ordered,

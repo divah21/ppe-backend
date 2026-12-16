@@ -1,6 +1,6 @@
 import { Op, QueryTypes, literal, type Order, type Transaction, type WhereOptions } from 'sequelize';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
-import { AppError, notFound } from '../../core/errors';
+import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
 import type { AdjustInput, BulkTopupInput, StockCreateInput, StockListQuery, StockUpdateInput } from './schemas';
 
@@ -60,6 +60,8 @@ export const toStock = (row: Row) => {
     lowStock: quantity <= (minLevel ?? 0),
     supplier: (row.supplier as string | null) ?? null,
     batchNumber: (row.batchNumber as string | null) ?? null,
+    quarantined: !!row.quarantined,
+    quarantineReason: (row.quarantineReason as string | null) ?? null,
     expiryDate: (row.expiryDate as Date | null) ?? null,
     stockAccount: (row.stockAccount as string | null) ?? null,
     lastRestocked: (row.lastRestocked as Date | null) ?? null,
@@ -471,7 +473,7 @@ export const stockShortfalls = async (q?: string) => {
        JOIN ppe_items p ON p.id = n.ppe_item_id
        CROSS JOIN LATERAL (
          SELECT COALESCE(SUM(st.quantity), 0) AS in_stock FROM stocks st
-         WHERE st.ppe_item_id = n.ppe_item_id AND ${sizeMatchSql('n.size')}
+         WHERE st.ppe_item_id = n.ppe_item_id AND NOT st.quarantined AND ${sizeMatchSql('n.size')}
        ) s
        WHERE n.needed > s.in_stock ${filter}
        ORDER BY n.needed - s.in_stock DESC, p.name`,
@@ -482,7 +484,7 @@ export const stockShortfalls = async (q?: string) => {
        FROM requests r JOIN request_items ri ON ri.request_id = r.id JOIN ppe_items p ON p.id = ri.ppe_item_id
        WHERE r.status::text IN (:statuses) AND ri.quantity > COALESCE(ri.approved_quantity, 0) ${filter}
          AND COALESCE((SELECT SUM(st.quantity) FROM stocks st
-                       WHERE st.ppe_item_id = ri.ppe_item_id AND ${sizeMatchSql('ri.size')}), 0)
+                       WHERE st.ppe_item_id = ri.ppe_item_id AND NOT st.quarantined AND ${sizeMatchSql('ri.size')}), 0)
              < ri.quantity - COALESCE(ri.approved_quantity, 0)`,
       { replacements, type: QueryTypes.SELECT }
     ),
@@ -507,3 +509,13 @@ export const stockShortfalls = async (q?: string) => {
     }),
   };
 };
+
+/** Stops (or allows again) every issue from a stock line, such as a batch under investigation. */
+export const setQuarantine = (id: string, quarantined: boolean, reason: string | null) =>
+  inTransaction(async (t) => {
+    const line = await models.Stock.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!line) throw notFound('Stock line');
+    if (!!line.quarantined === quarantined) throw conflict(quarantined ? 'This stock is already quarantined' : 'This stock is not quarantined');
+    await line.update({ quarantined, quarantineReason: quarantined ? reason : null }, { transaction: t });
+    return { id, quarantined, batchNumber: (line.batchNumber as string | null) ?? null };
+  });

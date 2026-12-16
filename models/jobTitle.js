@@ -30,6 +30,12 @@ const JobTitle = sequelize.define('JobTitle', {
     allowNull: true,
     comment: 'Links to PPE category job title for matrix inheritance'
   },
+  heavyUse: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'heavy_use'
+  },
   isActive: {
     type: DataTypes.BOOLEAN,
     defaultValue: true

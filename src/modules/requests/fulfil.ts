@@ -328,7 +328,7 @@ export const stockOptions = async (auth: AuthContext, id: string) => {
   const altIds = [...new Set([...alternatives.values()].flat().map((a) => a.ppeItemId))];
   const stocks = items.length
     ? await models.Stock.findAll({
-        where: { ppeItemId: [...new Set([...requested, ...altIds])], quantity: { [Op.gt]: 0 } },
+        where: { ppeItemId: [...new Set([...requested, ...altIds])], quantity: { [Op.gt]: 0 }, quarantined: false },
         order: [['quantity', 'DESC']],
       })
     : [];
@@ -390,7 +390,7 @@ export const substituteOptions = async (auth: AuthContext, id: string, q: string
   if (!request) throw notFound('Request');
   const term = likeTerm(q);
   const stocks = await models.Stock.findAll({
-    where: { quantity: { [Op.gt]: 0 } },
+    where: { quantity: { [Op.gt]: 0 }, quarantined: false },
     include: [
       {
         model: models.PPEItem,

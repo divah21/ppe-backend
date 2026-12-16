@@ -54,6 +54,13 @@ export const toFailureSummary = (row: Row, auth: AuthContext) => ({
   failureDate: iso(row.failureDate),
   observedAt: (row.observedAt as string | null) ?? null,
   brand: (row.brand as string | null) ?? null,
+  life: {
+    usedPct: row.lifeUsedPct === null || row.lifeUsedPct === undefined ? null : Number(row.lifeUsedPct),
+    premature: (row.premature as boolean | null) ?? null,
+    batchNumber: (row.batchNumber as string | null) ?? null,
+  },
+  suspectedCause: (row.suspectedCause as string | null) ?? null,
+  confirmedCause: (row.confirmedCause as string | null) ?? null,
   employee: toEmployee(row.employee),
   ppeItem: row.ppeItem
     ? { id: row.ppeItem.id as string, name: row.ppeItem.name as string, itemCode: (row.ppeItem.itemCode as string | null) ?? null }
@@ -76,6 +83,7 @@ export const listFailures = async (auth: AuthContext, q: FailureListQuery) => {
   if (q.failureType) where.push({ failureType: q.failureType });
   if (q.employeeId) where.push({ employeeId: q.employeeId });
   if (q.ppeItemId) where.push({ ppeItemId: q.ppeItemId });
+  if (q.premature) where.push({ premature: true });
   if (q.from) where.push({ reportedDate: { [Op.gte]: new Date(`${q.from}T00:00:00`) } });
   if (q.to) where.push({ reportedDate: { [Op.lte]: new Date(`${q.to}T23:59:59.999`) } });
   if (q.observedAt) where.push({ observedAt: { [Op.iLike]: likeTerm(q.observedAt) } });
@@ -246,6 +254,7 @@ export const createFailure = async (auth: AuthContext, input: FailureInput) =>
         observedAt: input.observedAt,
         brand: input.brand,
         remarks: input.remarks,
+        suspectedCause: input.suspectedCause ?? null,
         reportedDate: new Date(),
         status: 'pending-sheq-review',
       },
@@ -296,6 +305,7 @@ export const reviewFailure = (auth: AuthContext, id: string, input: ReviewInput)
         reviewedBySHEQ: true,
         sheqDecision: input.comment,
         sheqReviewDate: new Date(),
+        ...(input.confirmedCause !== undefined && { confirmedCause: input.confirmedCause }),
         actionTaken: approved ? input.actionTaken : input.actionTaken ? `${REJECTED}: ${input.actionTaken}` : REJECTED,
       },
       { transaction: t }
@@ -457,7 +467,7 @@ export const allocationOptions = async (auth: AuthContext, employeeId: string) =
 export const stockOptions = async (auth: AuthContext, id: string) => {
   const report = await loadScoped(auth, id);
   const rows = await models.Stock.findAll({
-    where: { ppeItemId: report.ppeItemId, quantity: { [Op.gt]: 0 } },
+    where: { ppeItemId: report.ppeItemId, quantity: { [Op.gt]: 0 }, quarantined: false },
     attributes: ['id', 'size', 'quantity', 'location', 'batchNumber'],
     order: [['size', 'ASC'], ['quantity', 'DESC']],
     limit: 100,

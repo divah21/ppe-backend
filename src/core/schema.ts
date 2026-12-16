@@ -451,3 +451,29 @@ export const ensureNotifications = () =>
     CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
   `);
+
+/*
+ * Premature failure analysis: each report keeps how much of its expected life the PPE had used,
+ * and where it came from (batch, job title, section) as it stood when it failed. Stock lines can be
+ * quarantined, which stops every issue from them until released.
+ */
+export const ensureFailureAnalysis = () =>
+  sequelize.query(`
+    ALTER TABLE failure_reports
+      ADD COLUMN IF NOT EXISTS expected_days INTEGER,
+      ADD COLUMN IF NOT EXISTS days_in_use INTEGER,
+      ADD COLUMN IF NOT EXISTS life_used_pct NUMERIC(7,1),
+      ADD COLUMN IF NOT EXISTS premature BOOLEAN,
+      ADD COLUMN IF NOT EXISTS batch_number VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS job_title_id UUID,
+      ADD COLUMN IF NOT EXISTS section_id UUID,
+      ADD COLUMN IF NOT EXISTS heavy_use BOOLEAN,
+      ADD COLUMN IF NOT EXISTS suspected_cause VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS confirmed_cause VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS context_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS failure_reports_premature_idx ON failure_reports (premature, failure_date);
+    ALTER TABLE job_titles ADD COLUMN IF NOT EXISTS heavy_use BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE stocks
+      ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS quarantine_reason VARCHAR(500);
+  `);

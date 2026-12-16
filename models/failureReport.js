@@ -113,6 +113,30 @@ const FailureReport = sequelize.define('FailureReport', {
     allowNull: true,
     field: 'action_taken'
   },
+  lifeUsedPct: {
+    type: DataTypes.DECIMAL(7, 1),
+    allowNull: true,
+    field: 'life_used_pct'
+  },
+  premature: {
+    type: DataTypes.BOOLEAN,
+    allowNull: true
+  },
+  batchNumber: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    field: 'batch_number'
+  },
+  suspectedCause: {
+    type: DataTypes.STRING(30),
+    allowNull: true,
+    field: 'suspected_cause'
+  },
+  confirmedCause: {
+    type: DataTypes.STRING(30),
+    allowNull: true,
+    field: 'confirmed_cause'
+  },
   severity: {
     type: DataTypes.ENUM('low', 'medium', 'high', 'critical'),
     defaultValue: 'medium'

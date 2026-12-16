@@ -68,6 +68,16 @@ const Stock = sequelize.define('Stock', {
     allowNull: true,
     comment: 'Specific bin or shelf location in warehouse'
   },
+  quarantined: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
+  quarantineReason: {
+    type: DataTypes.STRING(500),
+    allowNull: true,
+    field: 'quarantine_reason'
+  },
   batchNumber: {
     type: DataTypes.STRING(100),
     allowNull: true
