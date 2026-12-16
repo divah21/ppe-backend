@@ -80,6 +80,12 @@ export const OWN_REQUEST_NOTE: Partial<Record<StageKey, string>> = {
   hod: 'HOD’s own request',
 };
 
+export const SUBMITTED_NOTE = 'Confirmed by the section rep on submission';
+
+/** The section rep of the request's section: confirming on submission is their approval. */
+export const submitsForSection = (auth: AuthContext, sectionId: string | null) =>
+  auth.role === ROLES.SECTION_REP && !!sectionId && auth.sectionId === sectionId;
+
 const can = (auth: AuthContext, roles: readonly Role[] | undefined) =>
   !!roles && (auth.role === ROLES.ADMIN || roles.includes(auth.role));
 

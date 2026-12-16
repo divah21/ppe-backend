@@ -49,6 +49,11 @@ export const createRequestBody = z
       .optional(),
     requestType: z.enum(REQUEST_TYPES).default('replacement'),
     comment: optionalText(1000),
+    /**
+     * The section rep confirmed the PPE is needed and the details are right. Their submission then
+     * counts as the section rep approval and the request goes straight to the HOD.
+     */
+    confirmed: z.boolean().optional(),
     items: z
       .array(requestItemBody)
       .min(1, 'Add at least one item')

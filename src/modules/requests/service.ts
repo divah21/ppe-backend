@@ -15,7 +15,9 @@ import {
   VIEWS,
   OWN_REFUSAL,
   OWN_REQUEST_NOTE,
+  SUBMITTED_NOTE,
   allowedActions,
+  submitsForSection,
   isOwnRequest,
   viewStatuses,
   type RequestStatus,
@@ -438,6 +440,12 @@ const checkItems = async (items: CreateRequestInput['items']) => {
   return { ids, byId };
 };
 
+/** The fields that record a stage as passed: when, by whom (null when skipped) and why. */
+const stampStage = (key: StageKey, next: RequestStatus, approverId: string | null, comment: string | null) => {
+  const stage = STAGES[key];
+  return { status: next, [stage.date]: new Date(), [stage.approver]: approverId, [stage.comment]: comment };
+};
+
 type Placed = { employeeId: string | null; sectionId: string | null; departmentId: string | null };
 
 const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Placed, outer?: Transaction) => {
@@ -464,6 +472,11 @@ const insertRequest = (auth: AuthContext, input: CreateRequestInput, placed: Pla
       { transaction: t }
     );
     await skipOwnStages(t, request);
+    if (input.confirmed && request.status === 'pending' && submitsForSection(auth, placed.sectionId)) {
+      const step = APPROVE.pending!;
+      await request.update(stampStage(step.stage, step.next, auth.userId, SUBMITTED_NOTE), { transaction: t });
+      await skipOwnStages(t, request);
+    }
     return request.id as string;
   };
   return outer ? insert(outer) : inTransaction(insert);
@@ -550,10 +563,7 @@ export const skipOwnStages = async (t: Transaction | undefined, request: Row) =>
   const ownRep = accounts.some((u) => u.role?.name === ROLES.SECTION_REP && (!u.sectionId || u.sectionId === request.sectionId));
   const ownHod = accounts.some((u) => u.role?.name === ROLES.HOD && (!u.departmentId || u.departmentId === request.departmentId));
   const changes: Record<string, unknown> = {};
-  const skip = (key: 'sectionRep' | 'hod', next: RequestStatus) => {
-    const stage = STAGES[key];
-    Object.assign(changes, { status: next, [stage.date]: new Date(), [stage.approver]: null, [stage.comment]: OWN_REQUEST_NOTE[key] });
-  };
+  const skip = (key: 'sectionRep' | 'hod', next: RequestStatus) => Object.assign(changes, stampStage(key, next, null, OWN_REQUEST_NOTE[key] ?? null));
   if (request.status === 'pending' && ownRep) skip('sectionRep', 'hod-review');
   if ((changes.status ?? request.status) === 'hod-review' && ownHod) skip('hod', 'stores-review');
   if (changes.status) await request.update(changes, { transaction: t });
@@ -604,11 +614,7 @@ export const approveRequest = (auth: AuthContext, id: string, comment: string | 
     if (!step) throw notNow(from, 'approved');
     if (!isAllowed(auth, step.roles)) throw forbidden('You cannot approve a request at this stage');
     if (isOwnRequest(auth, row.employeeId)) throw forbidden(OWN_REFUSAL);
-    const stage = STAGES[step.stage];
-    await row.update(
-      { status: step.next, [stage.date]: new Date(), [stage.approver]: auth.userId, [stage.comment]: comment },
-      { transaction: t }
-    );
+    await row.update(stampStage(step.stage, step.next, auth.userId, comment), { transaction: t });
     await skipOwnStages(t, row);
     return { from, to: row.status as RequestStatus };
   });
