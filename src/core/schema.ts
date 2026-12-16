@@ -276,8 +276,8 @@ const addColumnOnce = (table: string, column: string, sql: string) =>
 /*
  * Employment status beside isActive (which most queries read and which stays in step):
  * ACTIVE, SUSPENDED (deactivated, may return) or EXITED (left, with date and reason).
- * Employees deactivated before this existed become SUSPENDED, or EXITED (and their held PPE closed)
- * when their contract is TERMINATED.
+ * v1 deactivation meant the person had left (confirmed with the client), so those employees are
+ * archived as EXITED and their held PPE closed; a TERMINATED contract gives the reason.
  */
 export const ensureEmployeeLifecycle = () =>
   addColumnOnce(
@@ -289,9 +289,9 @@ export const ensureEmployeeLifecycle = () =>
        ADD COLUMN "exitReason" VARCHAR(30),
        ADD COLUMN "exitNote" TEXT,
        ADD COLUMN "exitedById" UUID;
-     -- v1 only had deactivate: a terminated contract means they left, anything else is a suspension
-     UPDATE employees SET "employmentStatus" = CASE WHEN upper("contractType") = 'TERMINATED' THEN 'EXITED' ELSE 'SUSPENDED' END,
-                          "exitReason" = CASE WHEN upper("contractType") = 'TERMINATED' THEN 'contract-ended' END
+     UPDATE employees SET "employmentStatus" = 'EXITED',
+                          "exitReason" = CASE WHEN upper("contractType") = 'TERMINATED' THEN 'contract-ended' ELSE 'other' END,
+                          "exitNote" = 'Deactivated in the previous system'
       WHERE "isActive" = FALSE;
      UPDATE allocations a SET status = 'closed-on-exit'
        FROM employees e

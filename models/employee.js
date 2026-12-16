@@ -113,7 +113,7 @@ const Employee = sequelize.define('Employee', {
 
 /*
  * v1 routes change isActive alone. Keep employmentStatus in step: reactivating clears an exit,
- * deactivating suspends, and a TERMINATED contract means the person left. Code that sets
+ * and deactivating means the person left (a TERMINATED contract gives the reason). Code that sets
  * employmentStatus itself (v2) is left alone.
  */
 const syncEmploymentStatus = (e) => {
@@ -121,10 +121,9 @@ const syncEmploymentStatus = (e) => {
   if (e.isNewRecord ? e.isActive === false : e.changed('isActive')) {
     if (e.isActive) {
       Object.assign(e, { employmentStatus: 'ACTIVE', exitDate: null, exitReason: null, exitNote: null, exitedById: null });
-    } else if (String(e.contractType ?? '').toUpperCase() === 'TERMINATED') {
-      Object.assign(e, { employmentStatus: 'EXITED', exitReason: 'contract-ended', exitDate: e.exitDate ?? new Date() });
     } else {
-      e.employmentStatus = 'SUSPENDED';
+      const ended = String(e.contractType ?? '').toUpperCase() === 'TERMINATED';
+      Object.assign(e, { employmentStatus: 'EXITED', exitReason: ended ? 'contract-ended' : 'other', exitDate: e.exitDate ?? new Date() });
     }
   }
 };
