@@ -19,7 +19,7 @@ import {
   stockTotals,
 } from './panels';
 import { scopeOf, scopeSql, type Scope } from '../../core/scope';
-import { CLOSED_REQUEST_STATUSES, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from './scope';
+import { CLOSED_REQUEST_STATUSES, ISSUED_SECTION_NAME, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from './scope';
 
 /** Stock is mine-wide; only roles that manage it see stock levels. */
 const SEES_STOCK = new Set<Role>([ROLES.ADMIN, ROLES.STORES, ROLES.SHEQ]);
@@ -165,7 +165,7 @@ const requestsPerWeek = async (scope: Scope) => {
 
 const SPEND_GROUP_BY = {
   mine: { groupBy: 'department', id: 'd.id', name: `COALESCE(d.name, 'No department')` },
-  department: { groupBy: 'section', id: 'sec.id', name: 'sec.name' },
+  department: { groupBy: 'section', id: 'sec.id', name: ISSUED_SECTION_NAME },
   section: { groupBy: 'category', id: 'NULL', name: `COALESCE(NULLIF(p.category, ''), 'Uncategorised')` },
 } as const;
 

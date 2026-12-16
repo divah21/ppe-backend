@@ -4,7 +4,7 @@ import { sequelize } from '../../core/db';
 import { awaitingRenewal } from '../allocations/rules';
 import { PRICE_CTE, allocationCost, money } from '../budgets/spend';
 import { filterSql, scopeOf } from '../../core/scope';
-import { RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from '../dashboard/scope';
+import { ISSUED_SECTION_NAME, RENEWAL_SQL, REQUEST_DEPARTMENT, REQUEST_SECTION } from '../dashboard/scope';
 import type { InsightsQuery } from './schemas';
 import { SPEND_ROLES } from './service';
 
@@ -23,7 +23,7 @@ const SINCE = `date_trunc('month', NOW()) - make_interval(months => :back)`;
 
 const SPEND_GROUP = {
   mine: { label: 'department', name: `COALESCE(d.name, 'No department')` },
-  department: { label: 'section', name: `COALESCE(sec.name, 'No section')` },
+  department: { label: 'section', name: ISSUED_SECTION_NAME },
   section: { label: 'category', name: `COALESCE(NULLIF(p.category, ''), 'Uncategorised')` },
 } as const;
 
