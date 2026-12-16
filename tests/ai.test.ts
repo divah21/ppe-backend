@@ -1,28 +1,62 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { loadUser, toAuthContext } from '../src/core/auth';
 import { models, sequelize } from '../src/core/db';
-import { TOOLS, runTool } from '../src/modules/ai/tools';
+import { searchKnowledge } from '../src/modules/ai/knowledge';
+import { tierFor } from '../src/modules/ai/service';
+import { TOOLS, runTool, toolsFor } from '../src/modules/ai/tools';
 import { prepareV2 } from '../src/v2';
 import { write } from './helpers';
 import { createRequestWorld, type RequestWorld } from './requests.fixtures';
 
 /*
- * The assistant talks to a fake Messages API on localhost, so no key or network is needed and
- * every request it makes can be inspected.
+ * Abi talks to a fake OpenRouter and a fake Claude on localhost, so no key or network is needed
+ * and every request it makes can be inspected.
  */
 type Call = { path: string; headers: IncomingHttpHeaders; body: Record<string, any> };
 
 let w: RequestWorld;
 let server: Server;
 const calls: Call[] = [];
+const free = () => calls.filter((c) => c.path.endsWith('/chat/completions'));
+const claude = () => calls.filter((c) => c.path.includes('/messages'));
 let search = 'glove';
-const saved = { key: process.env.ANTHROPIC_API_KEY, base: process.env.ANTHROPIC_BASE_URL };
+/** The next this-many OpenRouter calls answer 429, as a busy free model does */
+let freeBusy = 0;
+// How long a fake rate limit lasts; OpenRouter sends the reset time in epoch milliseconds
+let resetMs = 20;
+const settle = () => new Promise((done) => setTimeout(done, resetMs + 10));
+/** The next OpenRouter tool call sends arguments that are not JSON */
+let badArgs = false;
+const saved = {
+  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+  OPENROUTER_BASE_URL: process.env.OPENROUTER_BASE_URL,
+};
 const URL = '/api/v2/ai';
 const REPORT = '# Failure investigation\n\nGloves fail early.\n\n## Figures\n\n| Item | Early |\n|---|---|\n| Gloves | **3** |\n\n- Quarantine batch B-1\n1. Claim from supplier';
+const ANSWER = 'You have **12** pairs of gloves in stock.';
+const BUDGET_KEYS = ['aiUserMonthlyBudget', 'aiSiteMonthlyBudget'];
 
-const message = (model: string, content: unknown[], stop: string) => ({
+const freeReply = (body: Record<string, any>) => {
+  const last = body.messages.at(-1);
+  const report = String(body.messages[0].content).includes('management report');
+  const model = body.models[0];
+  const usage = { prompt_tokens: 1000, completion_tokens: 200 };
+  if (last.role !== 'tool') {
+    const args = badArgs ? '{oops' : JSON.stringify({ q: search });
+    badArgs = false;
+    return { model, usage, choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'stock_levels', arguments: args } }] } }] };
+  }
+  if (!report) return { model, usage, choices: [{ finish_reason: 'stop', message: { content: ANSWER } }] };
+  // A brief that mentions "endless" runs out of room partway through
+  const cut = JSON.stringify(body.messages).includes('endless');
+  return { model, usage, choices: [{ finish_reason: cut ? 'length' : 'stop', message: { content: cut ? REPORT.slice(0, 40) : REPORT } }] };
+};
+
+const claudeMessage = (model: string, content: unknown[], stop: string) => ({
   id: `msg_${calls.length}`,
   type: 'message',
   role: 'assistant',
@@ -33,28 +67,15 @@ const message = (model: string, content: unknown[], stop: string) => ({
   usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
 });
 
-const reply = (body: Record<string, any>) => {
+const claudeReply = (body: Record<string, any>) => {
   const last = body.messages[body.messages.length - 1];
   const answered = Array.isArray(last.content) && last.content.some((b: { type: string }) => b.type === 'tool_result');
-  if (!answered) return message(body.model, [{ type: 'tool_use', id: 'toolu_1', name: 'stock_levels', input: { q: search } }], 'tool_use');
-  if (body.model !== 'claude-sonnet-5-5') return message(body.model, [{ type: 'text', text: 'You have gloves in stock.' }], 'end_turn');
-  // A brief that mentions "endless" runs out of room partway through
-  const cut = JSON.stringify(body.messages[0]).includes('endless');
-  return message(body.model, [{ type: 'text', text: cut ? REPORT.slice(0, 40) : REPORT }], cut ? 'max_tokens' : 'end_turn');
-};
-
-/** Reports are written in the background; wait until this one settles */
-const settled = async (id: string) => {
-  for (let i = 0; i < 50; i++) {
-    const res = await w.agents.stores.get(`${URL}/reports/${id}`);
-    if (res.body.data?.status !== 'writing') return res.body.data;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('report never finished');
+  if (!answered) return claudeMessage(body.model, [{ type: 'tool_use', id: 'toolu_1', name: 'stock_levels', input: { q: search } }], 'tool_use');
+  return claudeMessage(body.model, [{ type: 'text', text: ANSWER }], 'end_turn');
 };
 
 /** Replays a finished message as the server-sent events the SDK's stream expects */
-const sse = (m: ReturnType<typeof message>) => {
+const sse = (m: ReturnType<typeof claudeMessage>) => {
   const events: Array<[string, unknown]> = [['message_start', { type: 'message_start', message: { ...m, content: [], stop_reason: null } }]];
   m.content.forEach((block: any, index) => {
     if (block.type === 'text') {
@@ -71,7 +92,17 @@ const sse = (m: ReturnType<typeof message>) => {
   return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
 };
 
-/** Admins switch the assistant on through the normal account update */
+/** Reports are written in the background; wait until this one settles */
+const settled = async (id: string) => {
+  for (let i = 0; i < 50; i++) {
+    const res = await w.agents.stores.get(`${URL}/reports/${id}`);
+    if (res.body.data?.status !== 'writing') return res.body.data;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('report never finished');
+};
+
+/** Admins switch Abi on through the normal account update */
 const enable = async (userId: string, enabled = true, agent = w.agents.admin) => {
   const u = (await w.agents.admin.get(`/api/v2/users/${userId}`)).body.data;
   return write(agent, 'put', `/api/v2/users/${userId}`).send({
@@ -84,62 +115,95 @@ const enable = async (userId: string, enabled = true, agent = w.agents.admin) =>
   });
 };
 
+const setBudgets = async (user: number, site: number) => {
+  await models.Setting.upsert({ category: 'features', key: 'aiUserMonthlyBudget', value: String(user), valueType: 'number' });
+  await models.Setting.upsert({ category: 'features', key: 'aiSiteMonthlyBudget', value: String(site), valueType: 'number' });
+};
+
+const ask = (content: string, agent = w.agents.stores) => write(agent, 'post', `${URL}/chat`).send({ messages: [{ role: 'user', content }] });
+const authOf = async (userId: string) => toAuthContext(await loadUser(userId), 'test');
+
 beforeAll(async () => {
   server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
       const body = JSON.parse(raw || '{}');
-      calls.push({ path: req.url ?? '', headers: req.headers, body });
-      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(sse(reply(body)));
+      const path = req.url ?? '';
+      calls.push({ path, headers: req.headers, body });
+      if (path.endsWith('/chat/completions')) {
+        if (freeBusy > 0) {
+          freeBusy--;
+          res.writeHead(429, { 'content-type': 'application/json', 'x-ratelimit-reset': String(Date.now() + resetMs) }).end(JSON.stringify({ error: { code: 429, message: 'Rate limit exceeded: free-models-per-day' } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(freeReply(body)));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(sse(claudeReply(body)));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  process.env.ANTHROPIC_API_KEY = 'test-key';
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  Object.assign(process.env, { ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: base, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: base });
 
   await prepareV2();
-  // The switch is read once and cached for 30 seconds, which covers this file
   await models.Setting.upsert({ category: 'features', key: 'aiAssistant', value: 'true', valueType: 'boolean' });
+  await models.Setting.destroy({ where: { category: 'features', key: BUDGET_KEYS } });
   w = await createRequestWorld();
   search = w.ppe.gloves.name as string;
 });
 
+afterEach(async () => {
+  await settle();
+  freeBusy = 0;
+  badArgs = false;
+  resetMs = 20;
+});
+
 afterAll(async () => {
-  process.env.ANTHROPIC_API_KEY = saved.key;
-  process.env.ANTHROPIC_BASE_URL = saved.base;
-  if (saved.base === undefined) delete process.env.ANTHROPIC_BASE_URL;
-  await sequelize.query(`DELETE FROM ai_usage WHERE user_id = :id`, { replacements: { id: w.users.stores.id } });
-  await sequelize.query(`DELETE FROM ai_reports WHERE user_id = :id`, { replacements: { id: w.users.stores.id } });
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await models.Setting.destroy({ where: { category: 'features', key: BUDGET_KEYS } });
+  const ids = { ids: Object.values(w.users).map((u) => u.id as string) };
+  await sequelize.query(`DELETE FROM ai_usage WHERE user_id IN (:ids)`, { replacements: ids });
+  await sequelize.query(`DELETE FROM ai_reports WHERE user_id IN (:ids)`, { replacements: ids });
   await w.cleanup();
   await new Promise((resolve) => server.close(resolve));
 });
 
-describe('AI assistant', () => {
-  it('is only for Admin, Stores and SHEQ users an admin has switched on', async () => {
-    expect((await w.agents.hod.get(`${URL}/status`)).status).toBe(403);
-    const status = await w.agents.stores.get(`${URL}/status`);
-    expect(status.body.data).toMatchObject({ enabled: false, configured: true, budgetUsd: 5 });
-    expect((await write(w.agents.stores, 'post', `${URL}/chat`).send({ messages: [{ role: 'user', content: 'Gloves?' }] })).status).toBe(403);
+describe('Abi, the PPE assistant', () => {
+  it('can be switched on for every role, and only by an admin', async () => {
+    const status = await w.agents.sectionRep.get(`${URL}/status`);
+    expect(status.status).toBe(200);
+    expect(status.body.data).toMatchObject({ enabled: false, configured: true, budgetUsd: 0 });
+    expect((await ask('Gloves?', w.agents.sectionRep)).status).toBe(403);
 
-    expect((await enable(w.users.hod.id)).status).toBe(422);
     expect((await enable(w.users.stores.id, true, w.agents.stores)).status).toBe(403);
-    expect((await enable(w.users.stores.id)).status).toBe(200);
+    for (const key of ['stores', 'sectionRep', 'hod', 'sheq'] as const) expect((await enable(w.users[key].id)).status).toBe(200);
   });
 
-  it('answers from read-only lookups run with the user’s own access', async () => {
+  it('answers a quick question with the small free models, at no cost', async () => {
     calls.length = 0;
-    const res = await write(w.agents.stores, 'post', `${URL}/chat`).send({ messages: [{ role: 'user', content: 'How many gloves do we have?' }] });
+    const res = await ask('How many gloves do we have?');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.data).toMatchObject({ text: 'You have gloves in stock.', steps: ['Stock levels'] });
+    expect(res.body.data).toMatchObject({ text: ANSWER, steps: ['Stock levels'], complete: true });
 
-    const [first, second] = calls;
-    expect(first!.body).toMatchObject({ model: 'claude-haiku-5-5', output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' } });
-    expect(first!.body.tools.map((t: { name: string }) => t.name)).toContain('stock_levels');
-    // Spend is off for SHEQ by default, but Stores sees it; anomaly flags are SHEQ's
-    expect(first!.body.tools.map((t: { name: string }) => t.name)).not.toContain('anomaly_flags');
-    const result = second!.body.messages.at(-1).content[0];
-    expect(result).toMatchObject({ type: 'tool_result', tool_use_id: 'toolu_1' });
+    expect(claude()).toHaveLength(0);
+    const [first, second] = free();
+    expect(first!.body.models[0]).toBe('nvidia/nemotron-3.5-lightning:free');
+    expect(first!.body.models.every((m: string) => m.endsWith(':free'))).toBe(true);
+    expect(String(first!.headers.authorization)).toBe('Bearer test-key');
+    expect(first!.body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(expect.arrayContaining(['help', 'stock_levels', 'requests']));
+    // Who is asking rides on the question, not the shared system prompt
+    expect(first!.body.messages[0].content).toContain('You are Abi');
+    expect(first!.body.messages.at(-1).content).toMatch(/You are talking to .+ \(role: .+\), who can see the whole site/);
+    // One request carries the fallback models, ending on a large one
+    expect(first!.body.models.at(-1)).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
+    const result = second!.body.messages.at(-1);
+    expect(result).toMatchObject({ role: 'tool', tool_call_id: 'call_1' });
     expect(result.content).toContain(w.ppe.gloves.name);
 
     const [usage] = await sequelize.query<{ n: string; cost: string }>(`SELECT COUNT(*) AS n, SUM(cost_usd) AS cost FROM ai_usage WHERE user_id = :id`, {
@@ -147,22 +211,113 @@ describe('AI assistant', () => {
       type: 'SELECT' as never,
     });
     expect(Number(usage!.n)).toBe(2);
-    expect(Number(usage!.cost)).toBeGreaterThan(0);
+    expect(Number(usage!.cost)).toBe(0);
   });
 
-  it('writes a report with Sonnet and downloads it as Word or PDF', async () => {
+  it('sends questions that need reasoning to the large free models', async () => {
+    expect(tierFor('How many gloves do we have?')).toBe('small');
+    expect(tierFor('Why are gloves failing early in Mine Development?')).toBe('large');
+    expect(tierFor('Summarise this month in three lines')).toBe('large');
+    expect(tierFor('How do I report damaged PPE?')).toBe('small');
+    calls.length = 0;
+    expect((await ask('Compare glove use across sections')).status).toBe(200);
+    expect(free()[0]!.body.models[0]).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
+  });
+
+  it('stops calling the free models after a rate limit until it resets', async () => {
+    calls.length = 0;
+    freeBusy = 1;
+    resetMs = 400;
+    expect((await ask('How many gloves do we have?')).status).toBe(429);
+    expect((await ask('How many gloves do we have?')).status).toBe(429);
+    expect(free()).toHaveLength(1);
+    await settle();
+    expect((await ask('How many gloves do we have?')).status).toBe(200);
+  });
+
+  it('answers how-to questions from attached help notes without a help call', async () => {
+    calls.length = 0;
+    expect((await ask('How do I report damaged PPE?')).status).toBe(200);
+    expect(free()[0]!.body.messages.at(-1).content).toContain('Help notes:');
+  });
+
+  it('never calls Claude while the paid budget is 0, and says it is busy instead', async () => {
+    calls.length = 0;
+    freeBusy = 1;
+    const res = await ask('How many gloves do we have?');
+    expect(res.status).toBe(429);
+    expect(res.body.error.message).toContain('free limit');
+    expect(claude()).toHaveLength(0);
+  });
+
+  it('falls back to Claude only when an admin has set a paid budget', async () => {
+    await setBudgets(5, 50);
+    try {
+      calls.length = 0;
+      freeBusy = 1;
+      const res = await ask('How many gloves do we have?');
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.data.text).toBe(ANSWER);
+      expect(claude()[0]!.body).toMatchObject({ model: 'claude-haiku-5-5', cache_control: { type: 'ephemeral' } });
+      const [spent] = await sequelize.query<{ cost: string }>(`SELECT SUM(cost_usd) AS cost FROM ai_usage WHERE user_id = :id AND model LIKE 'claude%'`, {
+        replacements: { id: w.users.stores.id },
+        type: 'SELECT' as never,
+      });
+      expect(Number(spent!.cost)).toBeGreaterThan(0);
+    } finally {
+      await setBudgets(0, 0);
+    }
+  });
+
+  it('asks the model again when it sends arguments that are not JSON', async () => {
+    calls.length = 0;
+    badArgs = true;
+    const res = await ask('How many gloves do we have?');
+    expect(res.status).toBe(200);
+    expect(free()[1]!.body.messages.at(-1).content).toContain('not valid JSON');
+  });
+
+  it('gives each role only the lookups its screens allow, within its own scope', async () => {
+    const names = async (key: keyof RequestWorld['users']) => (await toolsFor(await authOf(w.users[key].id))).map((t) => t.name);
+    const rep = await names('sectionRep');
+    expect(rep).toEqual(expect.arrayContaining(['help', 'requests', 'search_employees', 'compliance', 'renewals_due', 'job_title_ppe']));
+    for (const hidden of ['stock_levels', 'stock_shortfalls', 'spend', 'demand_forecast', 'anomaly_flags']) expect(rep).not.toContain(hidden);
+    expect(await names('hod')).toEqual(expect.arrayContaining(['spend', 'demand_forecast']));
+    expect(await names('hod')).not.toContain('stock_levels');
+    expect(await names('sheq')).toContain('stock_levels');
+    expect(await names('sheq')).not.toContain('spend');
+
+    const auth = await authOf(w.users.sectionRep.id);
+    const mine = await w.insertRequest('pending', w.employees.empA1, [{ ppeItemId: w.ppe.gloves.id as string, quantity: 1 }]);
+    const theirs = await w.insertRequest('pending', w.employees.empB, [{ ppeItemId: w.ppe.gloves.id as string, quantity: 1 }]);
+    const listed = await runTool(await toolsFor(auth), auth, 'requests', {});
+    expect(listed.error).toBe(false);
+    expect(listed.content).toContain(mine.id);
+    expect(listed.content).not.toContain(theirs.id);
+    // A tool the role does not have cannot be called by name either
+    expect(await runTool(await toolsFor(auth), auth, 'stock_levels', {})).toMatchObject({ error: true });
+  });
+
+  it('answers how-to questions from the guide', () => {
+    expect(searchKnowledge('who approves a PPE request')[0]!.title).toBe('How a PPE request moves through approval');
+    expect(searchKnowledge('how do I report damaged gloves')[0]!.title).toBe('Reporting failed or damaged PPE');
+    expect(searchKnowledge('visitor phone number').map((e) => e.title)).toContain('Visitor PPE');
+    expect(searchKnowledge('employee left the company archived')[0]!.title).toMatch(/Employee status/);
+    expect(searchKnowledge('zzzz')).toEqual([]);
+  });
+
+  it('writes a report with the large free models and downloads it as Word or PDF', async () => {
     calls.length = 0;
     const res = await write(w.agents.stores, 'post', `${URL}/reports`).send({ template: 'failures', from: '2026-01-01', to: '2026-12-31' });
     expect(res.status, JSON.stringify(res.body)).toBe(202);
     expect(res.body.data).toMatchObject({ title: 'Failure investigation report', status: 'writing' });
     const done = await settled(res.body.data.id);
     expect(done, JSON.stringify(done)).toMatchObject({ status: 'ready', markdown: REPORT });
-    expect(calls[0]!.body).toMatchObject({ model: 'claude-sonnet-5-5', fallbacks: 'default' });
-    expect(String(calls[0]!.headers['anthropic-beta'])).toContain('server-side-fallback-2026-07-01');
+    expect(free()[0]!.body.models[0]).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
 
     const id = res.body.data.id;
     expect((await w.agents.stores.get(`${URL}/reports`)).body.data.map((r: { id: string }) => r.id)).toContain(id);
-    expect((await w.agents.sheq.get(`${URL}/reports/${id}`)).status).toBe(403);
+    expect((await w.agents.sheq.get(`${URL}/reports/${id}`)).status).toBe(404);
 
     const docx = await w.agents.stores.get(`${URL}/reports/${id}/download`).query({ format: 'docx' }).buffer(true);
     expect(docx.status).toBe(200);
@@ -190,28 +345,35 @@ describe('AI assistant', () => {
     expect(res.status).toBe(422);
   });
 
-  it('refuses once the month’s budget is spent', async () => {
-    await sequelize.query(`INSERT INTO ai_usage (user_id, kind, model, cost_usd) VALUES (:id, 'chat', 'claude-haiku-5-5', 10)`, {
-      replacements: { id: w.users.stores.id },
-    });
-    calls.length = 0;
-    const res = await write(w.agents.stores, 'post', `${URL}/chat`).send({ messages: [{ role: 'user', content: 'Gloves?' }] });
-    expect(res.status).toBe(429);
-    expect(calls).toHaveLength(0);
+  it('refuses without free models when there is no paid budget', async () => {
+    delete process.env.OPENROUTER_API_KEY;
+    try {
+      calls.length = 0;
+      const res = await ask('Gloves?');
+      expect(res.status).toBe(429);
+      expect(calls).toHaveLength(0);
+    } finally {
+      process.env.OPENROUTER_API_KEY = 'test-key';
+    }
   });
 
-  it('shows admins what each person has spent', async () => {
+  it('shows admins who used Abi', async () => {
     const res = await w.agents.admin.get(`${URL}/usage`);
     expect(res.status).toBe(200);
     expect(res.body.data.find((u: { userId: string }) => u.userId === w.users.stores.id)).toMatchObject({ aiEnabled: true });
   });
 
   it('runs every lookup tool against the real services', async () => {
-    const auth = toAuthContext(await loadUser(w.users.admin.id), 'test');
+    const auth = await authOf(w.users.admin.id);
+    const request = await w.insertRequest('pending', w.employees.empA1, [{ ppeItemId: w.ppe.gloves.id as string, quantity: 1 }]);
     const inputs: Record<string, object> = {
       employee_transcript: { employeeId: w.employees.empA1.id },
+      employee_entitlement: { employeeId: w.employees.empA1.id },
       premature_failures: { groupBy: 'batch' },
       search_employees: { q: 'a' },
+      help: { q: 'who approves requests' },
+      job_title_ppe: { q: 'a' },
+      request_detail: { requestId: request.id },
     };
     for (const tool of TOOLS) {
       const result = await runTool(TOOLS, auth, tool.name, inputs[tool.name] ?? {});

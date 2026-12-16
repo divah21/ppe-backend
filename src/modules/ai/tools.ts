@@ -1,7 +1,6 @@
-import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { ROLES, type AuthContext } from '../../core/auth';
-import { isEnabled } from '../../core/features';
+import { ROLES, hasRole, type AuthContext, type Role } from '../../core/auth';
+import { isEnabled, type Feature } from '../../core/features';
 import { compliance } from '../allocations/insights';
 import { complianceQuery, renewalsQuery } from '../allocations/schemas';
 import { renewalsDue } from '../allocations/service';
@@ -22,24 +21,37 @@ import { forecastSummaryQuery, spendingQuery, spendingTotalsQuery } from '../val
 import { listSpending, spendingTotals } from '../valuation/spending';
 import { visitorIssueListQuery } from '../visitors/schemas';
 import { listVisitorIssues } from '../visitors/service';
+import { storeListQuery } from '../department-stock/schemas';
+import { listStoreLines, storeSummary } from '../department-stock/service';
+import { jobTitleMatrixQuery } from '../matrix/schemas';
+import { getEligibility, listJobTitleMatrix } from '../matrix/service';
+import { ppeItemListQuery } from '../ppe-items/schemas';
+import { listPpeItems } from '../ppe-items/service';
+import { requestListQuery } from '../requests/schemas';
+import { getRequest, listRequests } from '../requests/service';
+import { REQUEST_STATUSES } from '../requests/workflow';
+import { searchKnowledge } from './knowledge';
 
 /*
- * What the assistant can look up. Every tool reads through an existing service with the asking
- * user's own access, so it sees exactly what they would see on screen. None of them change data.
+ * What Abi can look up. Every tool reads through an existing service with the asking user's own
+ * access, and is only offered to the roles whose screens show the same data, so Abi never sees
+ * more than the person would on screen. None of them change data.
  */
+
+type Schema = Record<string, unknown>;
 
 type Tool = {
   name: string;
   /** Shown to the user as what was looked up */
   label: string;
   description: string;
-  input_schema: Anthropic.Tool.InputSchema;
+  input_schema: Schema;
   /** Whether this user may use the tool on this site */
   allowed?: (auth: AuthContext) => Promise<boolean> | boolean;
   run: (auth: AuthContext, input: Record<string, unknown>) => Promise<unknown>;
 };
 
-const obj = (properties: Record<string, unknown> = {}, required: string[] = []): Anthropic.Tool.InputSchema => ({
+const obj = (properties: Record<string, unknown> = {}, required: string[] = []): Schema => ({
   type: 'object',
   properties,
   required,
@@ -49,8 +61,21 @@ const str = (description: string) => ({ type: 'string', description });
 const int = (description: string) => ({ type: 'integer', description });
 const oneOf = (values: readonly string[], description: string) => ({ type: 'string', enum: values, description });
 
-const spendAllowed = async (auth: AuthContext) =>
-  auth.role === ROLES.ADMIN || auth.role === ROLES.STORES || (auth.role === ROLES.SHEQ && (await isEnabled('sheqSeesSpend')));
+// The same roles (and features) as the routes behind each screen
+const roles = (...allowed: Role[]) => (auth: AuthContext) => hasRole(auth, ...allowed);
+const rolesWithFeature =
+  (feature: Feature, ...allowed: Role[]) =>
+  async (auth: AuthContext) =>
+    hasRole(auth, ...allowed) && (await isEnabled(feature));
+
+const stockReaders = roles(ROLES.STORES, ROLES.SHEQ);
+const spendReaders = async (auth: AuthContext) =>
+  hasRole(auth, ROLES.HOD, ROLES.STORES) || (auth.role === ROLES.SHEQ && (await isEnabled('sheqSeesSpend')));
+const uuidInput = (v: unknown, what: string) => {
+  const parsed = z.string().uuid().safeParse(v);
+  if (!parsed.success) throw new Error(`${what} must be an id returned by an earlier lookup`);
+  return parsed.data;
+};
 
 const rowsOf = async <T>(p: Promise<{ rows: T[]; count: number }>) => {
   const { rows, count } = await p;
@@ -58,6 +83,17 @@ const rowsOf = async <T>(p: Promise<{ rows: T[]; count: number }>) => {
 };
 
 export const TOOLS: Tool[] = [
+  {
+    name: 'help',
+    label: 'How the system works',
+    description:
+      'How the PPE system works: roles and who can do what, request steps and statuses, renewals, the PPE matrix, compliance, transfers, exits, failures, department stores, visitors, notifications, budgets and sign-in. Use it for every "how do I", "who can" or "what does it mean" question.',
+    input_schema: obj({ q: str('The question in plain words') }, ['q']),
+    run: async (_auth, i) => {
+      const found = searchKnowledge(String(i.q ?? ''));
+      return found.length ? found : { note: 'Nothing in the guide matches. Say you are not sure rather than guessing.' };
+    },
+  },
   {
     name: 'overview',
     label: 'Overview',
@@ -77,13 +113,54 @@ export const TOOLS: Tool[] = [
     label: 'PPE transcript',
     description: 'One employee’s full PPE history: every issue with date, item, size, cost, reason, who issued it and renewal status, plus transfers.',
     input_schema: obj({ employeeId: str('Employee id from search_employees') }, ['employeeId']),
-    run: (auth, i) => employeeTranscript(auth, z.string().uuid().parse(i.employeeId)),
+    run: (auth, i) => employeeTranscript(auth, uuidInput(i.employeeId, 'employeeId')),
+  },
+  {
+    name: 'employee_entitlement',
+    label: 'What is due',
+    description: 'For one employee: each PPE item their job title and section need, how many, when they last got it and whether it is due now.',
+    input_schema: obj({ employeeId: str('Employee id from search_employees') }, ['employeeId']),
+    run: (auth, i) => getEligibility(auth, uuidInput(i.employeeId, 'employeeId')),
+  },
+  {
+    name: 'job_title_ppe',
+    label: 'PPE matrix',
+    description: 'The PPE a job title needs (its matrix): items, quantities and whether each is mandatory. Search by job title name.',
+    input_schema: obj({ q: str('Job title name or part of it') }, ['q']),
+    run: (auth, i) => rowsOf(listJobTitleMatrix(auth, jobTitleMatrixQuery.parse({ q: i.q, pageSize: 10 }))),
+  },
+  {
+    name: 'ppe_catalogue',
+    label: 'PPE catalogue',
+    description: 'PPE items in the catalogue: code, name, category, replacement period in months, heavy-use period, sizes and unit. Search by name or code.',
+    input_schema: obj({ q: str('Item name, code or category'), category: str('Optional category') }),
+    run: (auth, i) => rowsOf(listPpeItems(auth, ppeItemListQuery.parse({ q: i.q, category: i.category, status: 'active', pageSize: 40 }))),
+  },
+  {
+    name: 'requests',
+    label: 'Requests',
+    description:
+      'PPE requests the user can see, newest first, with number, employee, type, status and items. "mine" means requests waiting for this user to act. Filter by status, view or search text (request number or employee).',
+    input_schema: obj({
+      q: str('Request number or employee name'),
+      status: oneOf(REQUEST_STATUSES, 'Optional status'),
+      view: oneOf(['mine', 'open', 'approval', 'ready', 'fulfilled', 'rejected', 'all'], 'Optional view, default all'),
+    }),
+    run: (auth, i) => rowsOf(listRequests(auth, requestListQuery.parse({ ...i, pageSize: 25 }))),
+  },
+  {
+    name: 'request_detail',
+    label: 'Request detail',
+    description: 'One request in full: items and sizes, each approval stage with who decided, when and their comment, and what has been issued.',
+    input_schema: obj({ requestId: str('Request id from the requests tool') }, ['requestId']),
+    run: (auth, i) => getRequest(auth, uuidInput(i.requestId, 'requestId')),
   },
   {
     name: 'stock_levels',
     label: 'Stock levels',
     description: 'Stock lines in the main store with quantity, size, batch and value, plus overall totals. Filter by search text or low stock.',
     input_schema: obj({ q: str('Item name or code'), lowStock: { type: 'boolean', description: 'Only lines at or below their reorder level' } }),
+    allowed: stockReaders,
     run: async (_auth, i) => {
       const q = stockListQuery.parse({ q: i.q, lowStock: i.lowStock ? 'true' : undefined, pageSize: 50 });
       const [lines, totals] = await Promise.all([rowsOf(listStock(q)), stockSummary()]);
@@ -95,7 +172,20 @@ export const TOOLS: Tool[] = [
     label: 'Shortfalls',
     description: 'Items where approved requests need more than is in stock, and how short each one is.',
     input_schema: obj(),
+    allowed: stockReaders,
     run: () => stockShortfalls(),
+  },
+  {
+    name: 'department_stock',
+    label: 'Department store',
+    description: 'Stock held in department stores: totals per department and lines by item and size with quantity and minimum level. HODs and department reps see their own department.',
+    input_schema: obj({ q: str('Item name or code'), inStock: { type: 'boolean', description: 'Only lines with stock' } }),
+    allowed: rolesWithFeature('departmentStores', ROLES.STORES, ROLES.SHEQ, ROLES.HOD, ROLES.DEPARTMENT_REP),
+    run: async (auth, i) => {
+      const q = storeListQuery.parse({ q: i.q, inStock: i.inStock ? 'true' : undefined, pageSize: 50 });
+      const [summary, lines] = await Promise.all([storeSummary(auth), rowsOf(listStoreLines(auth, q))]);
+      return { summary, ...lines };
+    },
   },
   {
     name: 'compliance',
@@ -137,7 +227,7 @@ export const TOOLS: Tool[] = [
     label: 'Visitor PPE',
     description: 'PPE issued to visitors, by department and company, and whether it came back.',
     input_schema: obj({ open: { type: 'boolean', description: 'Only issues not yet returned' } }),
-    allowed: () => isEnabled('visitorIssues'),
+    allowed: rolesWithFeature('visitorIssues', ROLES.SECTION_REP, ROLES.DEPARTMENT_REP, ROLES.HOD, ROLES.STORES, ROLES.SHEQ),
     run: (auth, i) => rowsOf(listVisitorIssues(auth, visitorIssueListQuery.parse({ open: i.open ? 'true' : undefined, pageSize: 50 }))),
   },
   {
@@ -145,7 +235,7 @@ export const TOOLS: Tool[] = [
     label: 'Anomaly flags',
     description: 'Patterns the nightly checks flagged for SHEQ, such as batches failing early or PPE issued before it is due, with evidence and decisions.',
     input_schema: obj({ status: oneOf(['open', 'actioned', 'dismissed'], 'Optional status') }),
-    allowed: async (auth) => (auth.role === ROLES.ADMIN || auth.role === ROLES.SHEQ) && (await isEnabled('anomalyReview')),
+    allowed: rolesWithFeature('anomalyReview', ROLES.SHEQ),
     run: (_auth, i) => rowsOf(listAnomalies(anomalyListQuery.parse({ ...i, pageSize: 50, sort: 'severity' }))),
   },
   {
@@ -157,7 +247,7 @@ export const TOOLS: Tool[] = [
       to: str('End date YYYY-MM-DD'),
       groupBy: oneOf(['department', 'section', 'item', 'employee', 'month'], 'How to break the spend down, default department'),
     }),
-    allowed: spendAllowed,
+    allowed: spendReaders,
     run: async (auth, i) => {
       const range = spendingTotalsQuery.parse({ from: i.from, to: i.to });
       const [totals, groups] = await Promise.all([spendingTotals(auth, range), rowsOf(listSpending(auth, spendingQuery.parse({ ...i, pageSize: 25 })))]);
@@ -169,7 +259,7 @@ export const TOOLS: Tool[] = [
     label: 'Demand forecast',
     description: 'PPE needed for renewals over the coming days against stock on hand, and the cost to cover the gap.',
     input_schema: obj({ days: int('Days ahead, 1 to 365, default 90') }),
-    allowed: spendAllowed,
+    allowed: spendReaders,
     run: (auth, i) => forecastSummary(auth, forecastSummaryQuery.parse(i)),
   },
 ];

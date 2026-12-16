@@ -4,7 +4,7 @@ import { ROLES, getAuth, requireRole } from '../../core/auth';
 import { conflict } from '../../core/errors';
 import { ok, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
-import { aiRoles, aiUser, canUseAi } from './access';
+import { aiSite, aiUser, canUseAi } from './access';
 import { aiConfigured } from './agent';
 import { toDocx, toPdf } from './render';
 import { chatBody, downloadQuery, reportBody } from './schemas';
@@ -12,7 +12,7 @@ import { chat, getReport, listReports, startReport } from './service';
 import { budgetStatus, usageByUser } from './usage';
 
 const router = Router();
-router.use(...aiRoles);
+router.use(...aiSite);
 
 router.get(
   '/status',

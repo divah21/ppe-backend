@@ -1,51 +1,25 @@
-import type Anthropic from '@anthropic-ai/sdk';
 import { notify } from '../notifications/store';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../core/db';
 import { AppError } from '../../core/errors';
 import { settingValue } from '../settings/service';
+import { hasClaude, hasFree, type Turn } from './providers';
 
-export const CHAT_MODEL = 'claude-haiku-5-5';
-export const REPORT_MODEL = 'claude-sonnet-5-5';
-
-// USD per million tokens; cache writes cost 1.25x input and cache reads a tenth of it unless listed
-type Price = { input: number; output: number; cacheRead?: number; long?: { over: number; input: number; output: number } };
-const REPORT_PRICE: Price = { input: 2, output: 10, cacheRead: 0.1 };
-const PRICES: Record<string, Price> = {
-  // Haiku charges five times as much once a prompt passes 100K tokens
-  [CHAT_MODEL]: { input: 0.1, output: 0.5, long: { over: 100_000, input: 0.5, output: 2.5 } },
-  [REPORT_MODEL]: REPORT_PRICE,
-};
-
-type Usage = Pick<Anthropic.Usage, 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'>;
-
-const tokens = (u: Usage) => ({
-  input: u.input_tokens,
-  output: u.output_tokens,
-  cacheRead: u.cache_read_input_tokens ?? 0,
-  cacheWrite: u.cache_creation_input_tokens ?? 0,
-});
-
-export const costOf = (model: string, u: Usage) => {
-  const listed = PRICES[model] ?? REPORT_PRICE;
-  const { cacheRead, cacheWrite } = tokens(u);
-  const p = listed.long && u.input_tokens + cacheRead + cacheWrite > listed.long.over ? { ...listed, ...listed.long } : listed;
-  return (u.input_tokens * p.input + cacheWrite * p.input * 1.25 + cacheRead * (p.cacheRead ?? p.input / 10) + u.output_tokens * p.output) / 1_000_000;
-};
-
-export const recordUsage = (userId: string, kind: 'chat' | 'report', model: string, u: Usage) =>
+/** Every model call is logged, free ones at no cost, so admins can see who uses Abi */
+export const recordUsage = (userId: string, kind: 'chat' | 'report', turn: Turn) =>
   sequelize.query(
     `INSERT INTO ai_usage (user_id, kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
      VALUES (:userId, :kind, :model, :input, :output, :cacheRead, :cacheWrite, :cost)`,
-    {
-      replacements: { userId, kind, model, ...tokens(u), cost: costOf(model, u) },
-    },
+    { replacements: { userId, kind, model: turn.model, ...turn.usage, cost: turn.costUsd } },
   );
 
 const MONTH = `created_at >= date_trunc('month', NOW())`;
 
-/** This month's spend for the person and the site, against their budgets */
-export const budgetStatus = async (userId: string) => {
+const NO_PAID = { spentUsd: 0, budgetUsd: 0, siteSpentUsd: 0, siteBudgetUsd: 0 };
+
+/** This month's paid spend for the person and the site, against their budgets; nothing to add up without Claude */
+export const budgetStatus = async (userId: string): Promise<typeof NO_PAID> => {
+  if (!hasClaude()) return NO_PAID;
   const [[spent], userBudget, siteBudget] = await Promise.all([
     sequelize.query<{ mine: string; site: string }>(
       `SELECT COALESCE(SUM(cost_usd) FILTER (WHERE user_id = :userId), 0) AS mine, COALESCE(SUM(cost_usd), 0) AS site FROM ai_usage WHERE ${MONTH}`,
@@ -78,10 +52,15 @@ export const warnNearBudget = (userId: string, spentUsd: number, budgetUsd: numb
     'month'
   );
 
-export const assertWithinBudget = async (userId: string) => {
+/** Paid models are only used while both the person's and the site's paid budgets have money left */
+export const paidAllowed = (b: typeof NO_PAID) => b.spentUsd < b.budgetUsd && b.siteSpentUsd < b.siteBudgetUsd;
+
+/** Without free models, a spent (or zero) paid budget means Abi cannot answer at all */
+export const assertCanAnswer = async (userId: string) => {
   const b = await budgetStatus(userId);
-  if (b.spentUsd >= b.budgetUsd) throw new AppError('LIMIT_REACHED', 'You have used this month’s AI budget. It resets on the 1st, or an admin can raise it.');
-  if (b.siteSpentUsd >= b.siteBudgetUsd) throw new AppError('LIMIT_REACHED', 'The site has used this month’s AI budget. It resets on the 1st, or an admin can raise it.');
+  if (!hasFree() && !paidAllowed(b)) {
+    throw new AppError('LIMIT_REACHED', 'Abi has no free models set up and the paid AI budget is used up. An admin can raise it in Settings.');
+  }
   return b;
 };
 

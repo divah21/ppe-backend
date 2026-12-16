@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { Op, col, fn, literal, where as sqlWhere, type Includeable, type Order, type Transaction, type WhereOptions } from 'sequelize';
-import { AI_ROLES, ROLES, type AuthContext, type Role } from '../../core/auth';
+import { ROLES, type AuthContext, type Role } from '../../core/auth';
 import { inTransaction, models, sequelize, type Row } from '../../core/db';
 import { AppError, conflict, notFound } from '../../core/errors';
 import { likeTerm, pageWindow } from '../../core/http';
@@ -316,11 +316,8 @@ export const updateUser = async (auth: AuthContext, id: string, input: UpdateUse
         throw invalid('isActive', 'This employee is no longer active, so their account cannot be reactivated');
       }
     }
-    const aiEligible = AI_ROLES.includes(role.name as Role);
-    if (input.aiEnabled && !aiEligible) throw invalid('aiEnabled', 'Only Admin, Stores and SHEQ users can use the AI assistant');
-    // A move to a role without the assistant switches it off
     const hadAi = !!row.aiEnabled;
-    const aiEnabled = aiEligible && (input.aiEnabled ?? hadAi);
+    const aiEnabled = input.aiEnabled ?? hadAi;
     await row.update(
       { username: input.username, roleId: role.id, departmentId, sectionId, isActive: input.isActive, aiEnabled },
       { transaction: t }
