@@ -196,8 +196,8 @@ const generate = async (auth: AuthContext, input: ReportInput, id: string) => {
       ...built,
       subtitle: built.subtitle ?? periodLine(input.from, input.to),
       meta: [
-        { label: 'Prepared for', value: `${personName(auth)} (${roleLabel(auth.role, auth.user.role?.description)})` },
-        { label: 'Generated', value: localDay(new Date()) },
+        { label: 'Prepared for', value: `${personName(auth)} (${roleLabel(auth.role)})` },
+        { label: 'Generated', value: longDate(localDay(new Date())) },
         { label: 'Covers', value: capitalise(asker.area) },
         { label: 'Currency', value: currency },
       ],
