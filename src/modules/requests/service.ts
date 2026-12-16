@@ -314,7 +314,7 @@ const buildTimeline = (r: Row, actors: Map<string, { id: string; name: string }>
             : 'upcoming',
     actor: actor(r.fulfilledByUserId),
     at: r.fulfilledDate ?? null,
-    comment: null,
+    comment: r.fulfilNote ?? null,
   });
 
   if (closed) {

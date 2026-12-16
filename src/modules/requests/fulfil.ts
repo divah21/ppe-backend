@@ -193,7 +193,8 @@ export const fulfilRequest = (auth: AuthContext, id: string, input: FulfilInput)
         status: to,
         fulfilledDate: issueDate,
         fulfilledByUserId: auth.userId,
-        ...(input.note ? { storesComment: input.note } : {}),
+        // A partial issue keeps the earlier notes
+        ...(input.note ? { fulfilNote: [request.fulfilNote, input.note].filter(Boolean).join('\n') } : {}),
       },
       { transaction: t }
     );

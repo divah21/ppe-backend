@@ -72,6 +72,10 @@ const Request = sequelize.define('Request', {
     type: DataTypes.TEXT,
     allowNull: true
   },
+  fulfilNote: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
   sheqApprovalDate: {
     type: DataTypes.DATE,
     allowNull: true

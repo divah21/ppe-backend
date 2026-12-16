@@ -278,7 +278,7 @@ describe('fulfil', () => {
     expect(months).toBe(6);
     expect(allocs.find((a) => a.requestItemId === boots)).toMatchObject({ size: '9', quantity: 1 });
     expect(Number((await models.Budget.findByPk(w.budget.id))!.totalSpent)).toBe(budgetBefore + 45);
-    expect((await models.Request.findByPk(r.id))!).toMatchObject({ storesComment: 'Size 9 short', fulfilledByUserId: w.users.stores.id });
+    expect((await models.Request.findByPk(r.id))!).toMatchObject({ fulfilNote: 'Size 9 short', fulfilledByUserId: w.users.stores.id });
 
     const second = await act(w.agents.stores, r.id, 'fulfil', {
       items: [
