@@ -1,5 +1,7 @@
 const transporter = require('./mailer_transport.js');
 const emailLogger = require('./email_logger.js');
+const { QueryTypes } = require('sequelize');
+const { sequelize } = require('../database/db');
 
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://ppesystem.eurekasystems.biz').replace(/\/+$/, '');
 const SYSTEM_NAME = 'PPE Management System';
@@ -187,9 +189,45 @@ const formatDate = (date) => {
 /**
  * Send email with error handling and logging. A missing text part is derived from the HTML.
  */
+// Email types a person can switch off for themselves (v2 Account > Email notifications)
+const MUTABLE = {
+  REQUEST_SUBMITTED_TO_HOD: 'approvals',
+  REQUEST_APPROVED_TO_STORES: 'approvals',
+  REQUEST_REJECTED: 'rejected',
+  PPE_READY_FOR_COLLECTION: 'issued',
+  PPE_PARTIALLY_FULFILLED: 'issued',
+  REQUEST_PROCESSED: 'issued',
+};
+
+/** Drops addresses whose owner, through an active account, switched this kind of email off. */
+const withoutMuted = async (kind, to) => {
+  const emails = (Array.isArray(to) ? to : String(to).split(',')).map((e) => e.trim()).filter(Boolean);
+  if (!kind || emails.length === 0) return emails;
+  try {
+    const muted = await sequelize.query(
+      `SELECT LOWER(e.email) AS email FROM email_mutes m
+         JOIN users u ON u.id = m.user_id AND u.is_active
+         JOIN employees e ON e.id = u.employee_id
+        WHERE m.kind = :kind AND LOWER(e.email) IN (:emails)`,
+      { replacements: { kind, emails: emails.map((e) => e.toLowerCase()) }, type: QueryTypes.SELECT }
+    );
+    const off = new Set(muted.map((r) => r.email));
+    return emails.filter((e) => !off.has(e.toLowerCase()));
+  } catch (error) {
+    // A preference lookup failing is no reason to lose the email
+    console.error('Email preference lookup failed:', error.message);
+    return emails;
+  }
+};
+
 const sendEmail = async (mailOptions, emailType) => {
   // Visitors and staff without an address are normal; skip instead of logging a transport error.
   if (!mailOptions.to || mailOptions.to.length === 0) return { success: false, error: 'No recipient' };
+  if (MUTABLE[emailType]) {
+    const to = await withoutMuted(MUTABLE[emailType], mailOptions.to);
+    if (to.length === 0) return { success: false, error: 'Muted' };
+    mailOptions = { ...mailOptions, to: to.join(', ') };
+  }
   const options = mailOptions.text || !mailOptions.html ? mailOptions : { ...mailOptions, text: htmlToText(mailOptions.html) };
   try {
     const result = await transporter.sendMail(options);
@@ -565,6 +603,7 @@ const sendTemplatedEmail = async (to, subject, title, content, actionUrl = null,
   }, 'TEMPLATED');
 
 module.exports = {
+  withoutMuted,
   escapeHtml,
   toEmailRecipient,
   // Employee Onboarding
