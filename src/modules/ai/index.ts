@@ -4,11 +4,12 @@ import { ROLES, getAuth, requireRole } from '../../core/auth';
 import { AppError, conflict } from '../../core/errors';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { logger } from '../../core/logger';
+import { openStream } from '../../core/sse';
 import { defineModule } from '../../core/module';
 import { aiSite, aiUser, canUseAi } from './access';
 import { Cancelled, aiConfigured } from './agent';
 import { toDocx, toPdf } from './render';
-import { deleteConversation, getConversation, listConversations, renameConversation, sendMessage, type Emit } from './conversations';
+import { deleteConversation, getConversation, listConversations, ownConversation, renameConversation, sendMessage } from './conversations';
 import { chatBody, conversationListQuery, downloadQuery, messageBody, renameBody, reportBody } from './schemas';
 import { chat, getReport, listReports, startReport } from './service';
 import { budgetStatus, usageByUser } from './usage';
@@ -73,30 +74,21 @@ router.post(
     const id = req.params.id ? parse(uuidParam, req.params).id : null;
     const input = parse(messageBody, req.body);
     // A missing conversation is a plain 404, before the stream starts
-    if (id) await getConversation(auth, id);
-    res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
-    res.flushHeaders();
-    const write = (chunk: string) => {
-      if (!res.writableEnded && !res.destroyed) res.write(chunk);
-    };
-    const emit: Emit = (event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    // Closing the chat stops the work, so no model keeps running (or spending) for nobody
-    const stop = new AbortController();
-    res.on('close', () => stop.abort());
-    // Models can be quiet for a while; a comment line keeps the proxy from timing the stream out
-    const heartbeat = setInterval(() => write(': ping\n\n'), 15_000);
+    if (id) await ownConversation(auth, id);
+    // Closing the chat aborts the signal, so no model keeps running (or spending) for nobody
+    const stream = openStream(res);
+    let result: Awaited<ReturnType<typeof sendMessage>> | null = null;
     try {
-      const result = await sendMessage(auth, id, input, emit, stop.signal);
-      await audit(req, 'AI_CHAT', 'AI', null, { looked: result.steps, conversationId: result.conversationId });
+      result = await sendMessage(auth, id, input, stream.emit, stream.signal);
     } catch (err) {
       if (!(err instanceof Cancelled)) {
         if (!(err instanceof AppError)) logger.error({ err: (err as Error).message }, 'Abi chat failed');
-        emit('error', { message: err instanceof AppError ? err.message : 'Abi could not answer that. Try again.' });
+        stream.emit('error', { message: err instanceof AppError ? err.message : 'Abi could not answer that. Try again.' });
       }
     } finally {
-      clearInterval(heartbeat);
-      res.end();
+      stream.close();
     }
+    if (result) await audit(req, 'AI_CHAT', 'AI', null, { looked: result.steps, conversationId: result.conversationId });
   })
 );
 

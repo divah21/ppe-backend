@@ -3,7 +3,6 @@ import { AppError } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { inApp } from '../notifications/store';
 import { ProviderBusy, providersFor, type Msg, type Tier, type Turn } from './providers';
-import { sourceFor, type Source } from './sources';
 import { runTool, toolsFor } from './tools';
 import { assertCanAnswer, paidAllowed, recordUsage, WARN_AT, warnNearBudget } from './usage';
 
@@ -62,7 +61,9 @@ const loop = async (run: Run) => {
   const definitions = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
   const messages = [...run.messages];
   const steps: string[] = [];
-  const sources = new Map<string, Source>();
+  const sources = new Map<string, { label: string; href: string }>();
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const labelOf = (name: string) => byName.get(name)?.label ?? name;
   let model: string | null = null;
   const hooks = run.hooks ?? {};
   // Text streamed for the current turn; text a model wrote before asking for lookups is not the answer
@@ -135,7 +136,6 @@ const loop = async (run: Run) => {
     clear();
 
     const calls = reply.calls;
-    const labelOf = (name: string) => tools.find((t) => t.name === name)?.label ?? name;
     for (const label of new Set(calls.map((c) => labelOf(c.name)))) hooks.step?.(label);
     messages.push({ role: 'assistant', text: reply.text, calls, raw: reply.raw });
     const [results] = await Promise.all([
@@ -148,8 +148,8 @@ const loop = async (run: Run) => {
     ]);
     calls.forEach((call, i) => {
       steps.push(labelOf(call.name));
-      const source = results[i]!.error ? null : sourceFor(call.name, labelOf(call.name), call.input);
-      if (source) sources.set(source.href, source);
+      const href = results[i]!.error ? null : byName.get(call.name)?.source?.(call.input);
+      if (href) sources.set(href, { label: labelOf(call.name), href });
     });
     messages.push({ role: 'tool', results: results.map((r, i) => ({ id: calls[i]!.id, content: r.content, error: r.error })) });
   }

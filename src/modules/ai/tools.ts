@@ -49,6 +49,8 @@ type Tool = {
   /** Whether this user may use the tool on this site */
   allowed?: (auth: AuthContext) => Promise<boolean> | boolean;
   run: (auth: AuthContext, input: Record<string, unknown>) => Promise<unknown>;
+  /** The screen that shows what the lookup found, so people can check an answer */
+  source?: (input: Record<string, unknown>) => string | null;
 };
 
 const obj = (properties: Record<string, unknown> = {}, required: string[] = []): Schema => ({
@@ -77,6 +79,11 @@ const uuidInput = (v: unknown, what: string) => {
   return parsed.data;
 };
 
+const isId = (v: unknown): v is string => z.string().uuid().safeParse(v).success;
+const searched = (path: string) => (i: Record<string, unknown>) =>
+  typeof i.q === 'string' && i.q.trim() ? `${path}?q=${encodeURIComponent(i.q.trim().slice(0, 80))}` : path;
+const employeePage = (i: Record<string, unknown>) => (isId(i.employeeId) ? `/v2/employees/${i.employeeId}` : null);
+
 const rowsOf = async <T>(p: Promise<{ rows: T[]; count: number }>) => {
   const { rows, count } = await p;
   return { total: count, rows };
@@ -97,6 +104,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'overview',
     label: 'Overview',
+    source: () => '/v2',
     description: 'Headline figures for the site: requests waiting at each stage, stock alerts, failures and recent activity, for this month, quarter or year.',
     input_schema: obj({ period: oneOf(['month', 'quarter', 'year'], 'Period, default month') }),
     run: (auth, i) => dashboardSummary(auth, dashboardQuery.parse(i)),
@@ -104,6 +112,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'search_employees',
     label: 'Employees',
+    source: searched('/v2/employees'),
     description: 'Find employees by name or works number, with their section, job title and status. Returns up to 20.',
     input_schema: obj({ q: str('Name or works number'), status: oneOf(['active', 'suspended', 'exited'], 'Optional status') }),
     run: (auth, i) => rowsOf(listEmployees(auth, employeeListQuery.parse({ ...i, pageSize: 20 }))),
@@ -111,6 +120,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'employee_transcript',
     label: 'PPE transcript',
+    source: employeePage,
     description: 'One employee’s full PPE history: every issue with date, item, size, cost, reason, who issued it and renewal status, plus transfers.',
     input_schema: obj({ employeeId: str('Employee id from search_employees') }, ['employeeId']),
     run: (auth, i) => employeeTranscript(auth, uuidInput(i.employeeId, 'employeeId')),
@@ -118,6 +128,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'employee_entitlement',
     label: 'What is due',
+    source: employeePage,
     description: 'For one employee: each PPE item their job title and section need, how many, when they last got it and whether it is due now.',
     input_schema: obj({ employeeId: str('Employee id from search_employees') }, ['employeeId']),
     run: (auth, i) => getEligibility(auth, uuidInput(i.employeeId, 'employeeId')),
@@ -125,6 +136,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'job_title_ppe',
     label: 'PPE matrix',
+    source: () => '/v2/matrix/job-titles',
     description: 'The PPE a job title needs (its matrix): items, quantities and whether each is mandatory. Search by job title name.',
     input_schema: obj({ q: str('Job title name or part of it') }, ['q']),
     run: (auth, i) => rowsOf(listJobTitleMatrix(auth, jobTitleMatrixQuery.parse({ q: i.q, pageSize: 10 }))),
@@ -132,6 +144,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'ppe_catalogue',
     label: 'PPE catalogue',
+    source: searched('/v2/catalogue/items'),
     description: 'PPE items in the catalogue: code, name, category, replacement period in months, heavy-use period, sizes and unit. Search by name or code.',
     input_schema: obj({ q: str('Item name, code or category'), category: str('Optional category') }),
     run: (auth, i) => rowsOf(listPpeItems(auth, ppeItemListQuery.parse({ q: i.q, category: i.category, status: 'active', pageSize: 40 }))),
@@ -139,6 +152,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'requests',
     label: 'Requests',
+    source: () => '/v2/requests',
     description:
       'PPE requests the user can see, newest first, with number, employee, type, status and items. "mine" means requests waiting for this user to act. Filter by status, view or search text (request number or employee).',
     input_schema: obj({
@@ -151,6 +165,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'request_detail',
     label: 'Request detail',
+    source: (i) => (isId(i.requestId) ? `/v2/requests/${i.requestId}` : null),
     description: 'One request in full: items and sizes, each approval stage with who decided, when and their comment, and what has been issued.',
     input_schema: obj({ requestId: str('Request id from the requests tool') }, ['requestId']),
     run: (auth, i) => getRequest(auth, uuidInput(i.requestId, 'requestId')),
@@ -158,6 +173,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'stock_levels',
     label: 'Stock levels',
+    source: searched('/v2/stock'),
     description: 'Stock lines in the main store with quantity, size, batch and value, plus overall totals. Filter by search text or low stock.',
     input_schema: obj({ q: str('Item name or code'), lowStock: { type: 'boolean', description: 'Only lines at or below their reorder level' } }),
     allowed: stockReaders,
@@ -170,6 +186,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'stock_shortfalls',
     label: 'Shortfalls',
+    source: () => '/v2/stock',
     description: 'Items where approved requests need more than is in stock, and how short each one is.',
     input_schema: obj(),
     allowed: stockReaders,
@@ -178,6 +195,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'department_stock',
     label: 'Department store',
+    source: () => '/v2/department-store',
     description: 'Stock held in department stores: totals per department and lines by item and size with quantity and minimum level. HODs and department reps see their own department.',
     input_schema: obj({ q: str('Item name or code'), inStock: { type: 'boolean', description: 'Only lines with stock' } }),
     allowed: rolesWithFeature('departmentStores', ROLES.STORES, ROLES.SHEQ, ROLES.HOD, ROLES.DEPARTMENT_REP),
@@ -190,6 +208,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'compliance',
     label: 'Compliance',
+    source: () => '/v2/allocations/compliance',
     description: 'PPE compliance: how many employees hold everything their job title requires, and who is missing or expired items.',
     input_schema: obj({ level: oneOf(['full', 'partial', 'none', 'no-matrix'], 'Optional level to list') }),
     run: (auth, i) => compliance(auth, complianceQuery.parse({ ...i, pageSize: 30 })),
@@ -197,6 +216,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'renewals_due',
     label: 'Renewals due',
+    source: () => '/v2/allocations/renewals',
     description: 'Employees with PPE due for renewal within a number of days, and overdue renewals.',
     input_schema: obj({ days: int('Days ahead, 1 to 365, default 30') }),
     run: (auth, i) => renewalsDue(auth, renewalsQuery.parse({ ...i, includeOverdue: 'true', pageSize: 30 })),
@@ -204,6 +224,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'failure_analytics',
     label: 'Failure analytics',
+    source: () => '/v2/failures/analytics',
     description: 'Failure reports over recent months: counts by type, item, section and month, replacement rates and early failures.',
     input_schema: obj({ months: int('Months back, 3 to 36, default 12') }),
     run: (auth, i) => failureAnalytics(auth, failureAnalyticsQuery.parse(i)),
@@ -211,6 +232,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'premature_failures',
     label: 'Early failures',
+    source: () => '/v2/failures/analytics',
     description:
       'Failures before the PPE’s expected life, grouped to show the likely cause: one batch across many people points at the batch, one person at handling, one section or job title at conditions.',
     input_schema: obj(
@@ -225,6 +247,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'visitor_issues',
     label: 'Visitor PPE',
+    source: () => '/v2/visitors',
     description: 'PPE issued to visitors, by department and company, and whether it came back.',
     input_schema: obj({ open: { type: 'boolean', description: 'Only issues not yet returned' } }),
     allowed: rolesWithFeature('visitorIssues', ROLES.SECTION_REP, ROLES.DEPARTMENT_REP, ROLES.HOD, ROLES.STORES, ROLES.SHEQ),
@@ -233,6 +256,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'anomaly_flags',
     label: 'Anomaly flags',
+    source: () => '/v2/anomalies',
     description: 'Patterns the nightly checks flagged for SHEQ, such as batches failing early or PPE issued before it is due, with evidence and decisions.',
     input_schema: obj({ status: oneOf(['open', 'actioned', 'dismissed'], 'Optional status') }),
     allowed: rolesWithFeature('anomalyReview', ROLES.SHEQ),
@@ -241,6 +265,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'spend',
     label: 'Spend',
+    source: () => '/v2/budgets/overview',
     description: 'PPE spend for a date range: overall totals plus the biggest 25 groups by department, section, item, employee or month.',
     input_schema: obj({
       from: str('Start date YYYY-MM-DD'),
@@ -257,6 +282,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'demand_forecast',
     label: 'Demand forecast',
+    source: () => '/v2/budgets/forecast',
     description: 'PPE needed for renewals over the coming days against stock on hand, and the cost to cover the gap.',
     input_schema: obj({ days: int('Days ahead, 1 to 365, default 90') }),
     allowed: spendReaders,

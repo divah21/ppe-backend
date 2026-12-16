@@ -565,20 +565,19 @@ export const ensureAi = () =>
     CREATE INDEX IF NOT EXISTS ai_conversations_user_idx ON ai_conversations (user_id, updated_at DESC) WHERE deleted_at IS NULL;
     CREATE TABLE IF NOT EXISTS ai_messages (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      -- Keeps a question before its answer, which share a timestamp
+      seq BIGINT GENERATED ALWAYS AS IDENTITY,
       conversation_id UUID NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
       role VARCHAR(10) NOT NULL CHECK (role IN ('user', 'assistant')),
       content TEXT NOT NULL,
       steps JSONB NOT NULL DEFAULT '[]',
       sources JSONB NOT NULL DEFAULT '[]',
-      followups JSONB NOT NULL DEFAULT '[]',
       model VARCHAR(80),
       complete BOOLEAN NOT NULL DEFAULT TRUE,
-      feedback SMALLINT CHECK (feedback IN (-1, 1)),
-      feedback_note TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-    CREATE INDEX IF NOT EXISTS ai_messages_conversation_idx ON ai_messages (conversation_id, created_at);
-    -- Searching your own chats, and finding similar past questions
+    CREATE INDEX IF NOT EXISTS ai_messages_conversation_idx ON ai_messages (conversation_id, seq);
+    -- Searching your own chats by what was asked
     CREATE INDEX IF NOT EXISTS ai_messages_text_idx ON ai_messages USING GIN (to_tsvector('english', content)) WHERE role = 'user';
   `);
 
