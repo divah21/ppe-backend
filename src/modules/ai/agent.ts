@@ -1,30 +1,21 @@
-import Anthropic from '@anthropic-ai/sdk';
 import type { AuthContext } from '../../core/auth';
 import { AppError } from '../../core/errors';
 import { logger } from '../../core/logger';
-import { runTool, toolsFor } from './tools';
 import { inApp } from '../notifications/store';
-import { assertWithinBudget, costOf, recordUsage, WARN_AT, warnNearBudget } from './usage';
+import { ProviderBusy, providersFor, type Msg, type Tier, type Turn } from './providers';
+import { runTool, toolsFor } from './tools';
+import { assertCanAnswer, paidAllowed, recordUsage, WARN_AT, warnNearBudget } from './usage';
 
-/** The key lives only in the server environment; it is never stored, logged or sent to the browser. */
-export const aiConfigured = () => !!process.env.ANTHROPIC_API_KEY;
-
-let shared: Anthropic | null = null;
-const client = () => {
-  if (!aiConfigured()) throw new AppError('UNAVAILABLE', 'The AI assistant is not set up on this server yet.');
-  return (shared ??= new Anthropic({ maxRetries: 2 }));
-};
+export { aiConfigured } from './providers';
 
 type Run = {
   auth: AuthContext;
   kind: 'chat' | 'report';
-  model: string;
+  tier: Tier;
   system: string;
-  messages: Anthropic.Beta.BetaMessageParam[];
+  messages: Msg[];
   effort: 'low' | 'medium' | 'high';
   maxTokens: number;
-  /** Server-side fallback when the model declines; Sonnet supports it, Haiku does not */
-  fallback?: boolean;
 };
 
 const MAX_TURNS = 8;
@@ -36,85 +27,82 @@ const MAX_TURNS = 8;
 const running = new Set<string>();
 
 /**
- * The tool loop: Claude asks for lookups, we run them with the user's own access and hand back
- * the results, until it answers. Every call is metered against the monthly budgets.
+ * The tool loop: the model asks for lookups, we run them with the user's own access and hand back
+ * the results, until it answers. Each turn goes to the first model in the chain that is free to
+ * answer; once one answers, the rest of the conversation stays with it.
  */
 export const runAgent = async (run: Run) => {
-  const anthropic = client();
   const key = `${run.auth.userId}:${run.kind}`;
-  if (running.has(key)) throw new AppError('LIMIT_REACHED', 'The assistant is still working on your last request. Wait for it to finish.');
+  if (running.has(key)) throw new AppError('LIMIT_REACHED', 'Abi is still working on your last request. Wait for it to finish.');
   running.add(key);
   try {
-    return await loop(anthropic, run);
+    return await loop(run);
   } finally {
     running.delete(key);
   }
 };
 
-const loop = async (anthropic: Anthropic, run: Run) => {
-  // Spend is read once, then tracked here call by call
-  const [budget, tools] = await Promise.all([assertWithinBudget(run.auth.userId), toolsFor(run.auth)]);
+const BUSY = 'Abi is busy or has reached today’s free limit. Try again in a few minutes.';
+
+const loop = async (run: Run) => {
+  // Paid spend is read once, then tracked here call by call
+  const [budget, tools] = await Promise.all([assertCanAnswer(run.auth.userId), toolsFor(run.auth)]);
   let { spentUsd, siteSpentUsd } = budget;
+  const chain = providersFor(run.tier);
+  if (!chain.length) throw new AppError('UNAVAILABLE', 'Abi is not set up on this server yet.');
   const definitions = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
   const messages = [...run.messages];
   const steps: string[] = [];
   const end = (text: string, complete: boolean) => ({ text, steps: [...new Set(steps)], complete });
+  let at = 0;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    if (spentUsd >= budget.budgetUsd || siteSpentUsd >= budget.siteBudgetUsd) {
-      return end('This month’s AI budget ran out partway through. An admin can raise it, or it resets on the 1st.', false);
-    }
-    let response: Anthropic.Beta.BetaMessage;
-    try {
-      // Streamed so long reports are not cut off by the SDK's request timeout
-      response = await anthropic.beta.messages
-        .stream({
-          model: run.model,
-          max_tokens: run.maxTokens,
-          system: run.system,
-          tools: definitions,
-          messages,
-          output_config: { effort: run.effort },
-          // Caches the system prompt and tool list, which stay the same from call to call
-          cache_control: { type: 'ephemeral' },
-          ...(run.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-        })
-        .finalMessage();
-    } catch (err) {
-      if (err instanceof Anthropic.RateLimitError) throw new AppError('LIMIT_REACHED', 'The AI service is busy. Try again in a minute.');
-      if (err instanceof Anthropic.APIError) {
-        logger.error({ status: err.status, type: err.name }, 'AI request failed');
-        throw new AppError('UNAVAILABLE', 'The AI service could not answer just now. Try again shortly.');
+    let reply: Turn | null = null;
+    while (!reply && at < chain.length) {
+      const provider = chain[at]!;
+      if (provider.paid && !paidAllowed({ ...budget, spentUsd, siteSpentUsd })) {
+        at++;
+        continue;
       }
-      throw err;
+      try {
+        reply = await provider.complete({ system: run.system, messages, tools: definitions, maxTokens: run.maxTokens, effort: run.effort });
+      } catch (err) {
+        if (!(err instanceof ProviderBusy)) throw err;
+        logger.info({ provider: provider.name, tier: run.tier, reason: err.message }, 'AI model busy, trying the next one');
+        at++;
+      }
     }
-    const model = response.model ?? run.model;
-    await recordUsage(run.auth.userId, run.kind, model, response.usage);
-    const cost = costOf(model, response.usage);
-    const crossing = spentUsd < WARN_AT * budget.budgetUsd && spentUsd + cost >= WARN_AT * budget.budgetUsd;
+    if (!reply) {
+      if (turn === 0) throw new AppError('LIMIT_REACHED', BUSY);
+      return end(BUSY, false);
+    }
+
+    const recorded = recordUsage(run.auth.userId, run.kind, reply);
+    const cost = reply.costUsd;
+    const crossing = cost > 0 && spentUsd < WARN_AT * budget.budgetUsd && spentUsd + cost >= WARN_AT * budget.budgetUsd;
     spentUsd += cost;
-    if (crossing) inApp(() => warnNearBudget(run.auth.userId, spentUsd, budget.budgetUsd));
     siteSpentUsd += cost;
+    if (crossing) inApp(() => warnNearBudget(run.auth.userId, spentUsd, budget.budgetUsd));
 
-    if (response.stop_reason === 'refusal') return end('I can’t help with that request.', false);
-    const uses = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
-    const text = response.content
-      .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
-      .map((b) => b.text)
-      .join('\n')
-      .trim();
-    if (response.stop_reason === 'max_tokens') {
-      return end(`${text}\n\n(The answer was cut short. Ask a narrower question for the rest.)`.trim(), false);
+    if (reply.stop !== 'tool') {
+      await recorded;
+      if (reply.stop === 'refusal') return end('I can’t help with that request.', false);
+      if (reply.stop === 'length') return end(`${reply.text}\n\n(The answer was cut short. Ask a narrower question for the rest.)`.trim(), false);
+      return end(reply.text || 'I could not find an answer to that.', !!reply.text);
     }
-    if (response.stop_reason !== 'tool_use' || uses.length === 0) return end(text || 'I could not find an answer to that.', !!text);
 
-    messages.push({ role: 'assistant', content: response.content as Anthropic.Beta.BetaContentBlockParam[] });
-    const results = await Promise.all(uses.map((use) => runTool(tools, run.auth, use.name, use.input)));
-    uses.forEach((use) => steps.push(tools.find((t) => t.name === use.name)?.label ?? use.name));
-    messages.push({
-      role: 'user',
-      content: results.map((r, i) => ({ type: 'tool_result' as const, tool_use_id: uses[i]!.id, content: r.content, is_error: r.error || undefined })),
-    });
+    const calls = reply.calls;
+    messages.push({ role: 'assistant', text: reply.text, calls, raw: reply.raw });
+    const [results] = await Promise.all([
+      Promise.all(
+        calls.map((call) =>
+          call.bad ? { error: true, content: `${call.bad}. Call ${call.name} again with valid arguments.` } : runTool(tools, run.auth, call.name, call.input),
+        ),
+      ),
+      recorded,
+    ]);
+    calls.forEach((call) => steps.push(tools.find((t) => t.name === call.name)?.label ?? call.name));
+    messages.push({ role: 'tool', results: results.map((r, i) => ({ id: calls[i]!.id, content: r.content, error: r.error })) });
   }
   return end('That needed more lookups than I am allowed for one question. Try narrowing it down.', false);
 };

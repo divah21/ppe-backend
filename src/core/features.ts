@@ -32,8 +32,8 @@ export const FEATURES = {
     description: 'Check PPE records every night for unusual patterns, such as batches failing early or PPE issued before it is due, for SHEQ to review',
   },
   aiAssistant: {
-    label: 'AI assistant',
-    description: 'Admin, Stores and SHEQ users you choose can ask questions and draft reports with AI, within a monthly budget',
+    label: 'Abi, the PPE assistant',
+    description: 'People you choose can ask Abi questions about PPE and draft reports, each within their own access. Runs on free AI models.',
   },
   sheqSeesSpend: {
     label: 'SHEQ sees spend',
