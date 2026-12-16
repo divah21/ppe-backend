@@ -193,34 +193,41 @@ const noticeFor = (r: Row, type: string, title: string, body?: string | null): N
 const describe = (lines: Array<{ quantity: number; ppeName: string; size?: string | null }>) =>
   lines.map((l) => `${l.quantity} × ${l.ppeName}${l.size ? ` (${l.size})` : ''}`).join(', ');
 
+/** Settled even while in-app notices are off, so none is left unread once switched back on. */
+const settleApprovals = (id: string) =>
+  settleNotices('request.approval', [id]).catch((err) => logger.error({ err }, 'Settling approval notices failed'));
+
 /** Tells whoever approves the request next, when it has just reached their stage; earlier approval notices are settled. */
 export const notifyNextApprovers = (id: string, status: string, actorId: string) => {
   if (status === 'hod-review') notifyHods(id);
   else if (status === 'stores-review') notifyStores(id, actorId);
-  inApp(async () => {
-    await settleNotices('request.approval', [id]);
+  void settleApprovals(id).then(() => {
     if (!['pending', 'hod-review', 'stores-review'].includes(status)) return;
-    const r = await loadRequest(id);
-    if (!r) return;
-    const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
-    const approvers =
-      status === 'pending'
-        ? await userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null })
-        : status === 'hod-review'
-          ? await userIdsWithRole('hod', { departmentId })
-          : await userIdsWithRole('stores');
-    const title = `${r.isEmergencyVisitor ? 'Emergency: ' : ''}PPE for ${whoFor(r)} needs your approval`;
-    await notify(approvers, noticeFor(r, 'request.approval', title, r.comment), actorId);
+    inApp(async () => {
+      const r = await loadRequest(id);
+      // Already approved or cancelled again: a notice now would never be settled
+      if (!r || r.status !== status) return;
+      const departmentId = r.targetEmployee?.section?.departmentId ?? r.departmentId ?? null;
+      const approvers =
+        status === 'pending'
+          ? await userIdsWithRole('section-rep', { sectionId: r.targetEmployee?.sectionId ?? r.sectionId ?? null })
+          : status === 'hod-review'
+            ? await userIdsWithRole('hod', { departmentId })
+            : await userIdsWithRole('stores');
+      const title = `${r.isEmergencyVisitor ? 'Emergency: ' : ''}PPE for ${whoFor(r)} needs your approval`;
+      await notify(approvers, noticeFor(r, 'request.approval', title, r.comment), actorId);
+    });
   });
 };
 
 /** Rejected: tell the people the request belongs to. */
-const noticeRejected = (id: string, actorId: string, reason: string) =>
+const noticeRejected = (id: string, actorId: string, reason: string) => {
+  void settleApprovals(id);
   inApp(async () => {
-    await settleNotices('request.approval', [id]);
     const r = await loadRequest(id);
     if (r) await notify(await requestPeople(r), noticeFor(r, 'request.rejected', `PPE for ${whoFor(r)} was rejected`, reason), actorId);
   });
+};
 
 /** Issued in full or in part, or moved into a department store. */
 const noticeIssued = (id: string, actorId: string, issued: IssuedLine[], outstanding: Outstanding) =>
