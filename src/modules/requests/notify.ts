@@ -56,7 +56,8 @@ const loadRequest = async (id: string) => {
       { model: models.RequestItem, as: 'items', include: [{ model: models.PPEItem, as: 'ppeItem', attributes: ['name'] }] },
     ],
   });
-  if (r?.visitorId) {
+  // Visitors recorded on the Visitors page keep their name there, not on the request
+  if (r?.visitorId && !r.visitorName) {
     const [v] = await sequelize.query<{ name: string }>(`SELECT name FROM visitors WHERE id = :id`, {
       replacements: { id: r.visitorId },
       type: QueryTypes.SELECT,
@@ -81,7 +82,7 @@ export const employeeOf = (r: Row) => {
   if (!e) {
     const department = esc(r.department?.name ?? 'N/A');
     const forStore = r.kind === 'DEPARTMENT';
-    const visitor = r.get?.('visitorName') ?? r.visitorName;
+    const visitor = r.visitorName as string | null | undefined;
     return {
       firstName: forStore ? department : esc(visitor ?? 'Visitor'),
       lastName: forStore ? 'store' : visitor ? '(visitor)' : '',
