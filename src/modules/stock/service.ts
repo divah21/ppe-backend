@@ -301,7 +301,8 @@ export const createStock = async (input: StockCreateInput) => {
         reorderPoint: keep(input.reorderPoint, existing.reorderPoint),
         unitPriceUSD: input.unitPriceUSD,
         unitCost: keep(input.unitCost, existing.unitCost),
-        supplier: keep(input.supplier, existing.supplier),
+        // Units already issued keep the supplier they came from
+        supplier: existing.supplier || input.supplier || null,
         batchNumber: keep(input.batchNumber, existing.batchNumber),
         expiryDate: keep(input.expiryDate, existing.expiryDate),
         binLocation: keep(input.binLocation, existing.binLocation),

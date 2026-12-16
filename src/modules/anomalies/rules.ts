@@ -4,6 +4,8 @@
  * may be left out.
  */
 
+import { SUPPLIER } from '../failures/context';
+
 export type Rule = { id: string; label: string; sql: string };
 
 const YEAR = `NOW() - INTERVAL '12 months'`;
@@ -38,19 +40,19 @@ export const RULES: Rule[] = [
     id: 'premature-supplier',
     label: 'Supplier failing early',
     sql: `
-      SELECT 'supplier:' || LOWER(TRIM(p.supplier)) AS key,
+      SELECT 'supplier:' || LOWER(${SUPPLIER}) AS key,
              CASE WHEN COUNT(*) >= 10 OR COUNT(DISTINCT fr.section_id) >= 4 THEN 'high' ELSE 'medium' END AS severity,
-             format('%s: %s early failures across %s items', MIN(TRIM(p.supplier)), COUNT(*), COUNT(DISTINCT fr.ppe_item_id)) AS title,
+             format('%s: %s early failures across %s items', MIN(${SUPPLIER}), COUNT(*), COUNT(DISTINCT fr.ppe_item_id)) AS title,
              format('%s people in %s sections had PPE from this supplier fail before its expected life, over %s batches, at a median %s%% of life used.',
                     COUNT(DISTINCT fr.employee_id), COUNT(DISTINCT fr.section_id), COUNT(DISTINCT fr.batch_number), ${MEDIAN_LIFE}) AS detail,
              'batch-quality' AS suggested_cause,
-             json_build_object('supplier', MIN(TRIM(p.supplier)), 'failures', COUNT(*), 'items', COUNT(DISTINCT fr.ppe_item_id),
+             json_build_object('supplier', MIN(${SUPPLIER}), 'failures', COUNT(*), 'items', COUNT(DISTINCT fr.ppe_item_id),
                                'batches', COUNT(DISTINCT fr.batch_number), 'people', COUNT(DISTINCT fr.employee_id),
                                'medianLifeUsedPct', ${MEDIAN_LIFE}, 'failureIds', json_agg(fr.id ORDER BY fr.reported_date DESC)) AS evidence
         FROM failure_reports fr
         JOIN ppe_items p ON p.id = fr.ppe_item_id
-       WHERE fr.premature AND COALESCE(TRIM(p.supplier), '') <> '' AND fr.reported_date >= ${YEAR}
-       GROUP BY LOWER(TRIM(p.supplier))
+       WHERE fr.premature AND ${SUPPLIER} IS NOT NULL AND fr.reported_date >= ${YEAR}
+       GROUP BY LOWER(${SUPPLIER})
       HAVING COUNT(*) >= 5 AND COUNT(DISTINCT fr.employee_id) >= 3
          AND (COUNT(DISTINCT fr.ppe_item_id) >= 2 OR COUNT(DISTINCT fr.batch_number) >= 2)`,
   },

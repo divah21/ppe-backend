@@ -3,6 +3,7 @@ import type { AuthContext } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { filterSql, scopeOf } from '../../core/scope';
 import type { FailureAnalyticsQuery } from './schemas';
+import { SUPPLIER } from './context';
 import { OPEN_STATUSES } from './service';
 
 const select = <T extends object>(sql: string, replacements: Record<string, unknown>) =>
@@ -21,7 +22,7 @@ export const failureAnalytics = async (auth: AuthContext, q: FailureAnalyticsQue
   // One scan of the scoped failures; every figure below is grouped from it
   const base = `WITH base AS (
     SELECT fr.id, fr.reported_date, fr.severity::text AS severity, fr.failure_type::text AS failure_type, fr.status::text AS status,
-           fr.ppe_item_id, p.name AS item_name, NULLIF(TRIM(p.supplier), '') AS supplier, d.name AS department, NULLIF(TRIM(fr.observed_at), '') AS environment,
+           fr.ppe_item_id, p.name AS item_name, ${SUPPLIER} AS supplier, d.name AS department, NULLIF(TRIM(fr.observed_at), '') AS environment,
            a.id AS allocation_id,
            -- Failed before its expected life, heavy use included (see failures/context.ts)
            COALESCE(fr.premature, FALSE) AS premature,

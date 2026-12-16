@@ -381,11 +381,15 @@ describe('stock review fixes', () => {
       ppeItemId: gloves.id,
       color: 'zz-blue',
       batchNumber: 'zz-B',
+      supplier: 'zz-Acme Safety',
       quantity: 5,
       unitPriceUSD: 1,
     });
     expect(res.status).toBe(200);
-    expect(res.body.data.stock).toMatchObject({ id: b.id, quantity: 6, batchNumber: 'zz-B' });
+    expect(res.body.data.stock).toMatchObject({ id: b.id, quantity: 6, batchNumber: 'zz-B', supplier: 'zz-Acme Safety' });
+    // A later receipt into the same line keeps the supplier the issued units came from
+    const again = await write(stores, 'post', '/api/v2/stock').send({ ppeItemId: gloves.id, color: 'zz-blue', batchNumber: 'zz-B', supplier: 'zz-Other', quantity: 1, unitPriceUSD: 1 });
+    expect(again.body.data.stock).toMatchObject({ id: b.id, supplier: 'zz-Acme Safety' });
     expect(await qty(a.id)).toBe(1);
   });
 

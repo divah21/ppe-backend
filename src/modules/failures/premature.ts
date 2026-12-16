@@ -2,14 +2,14 @@ import { QueryTypes } from 'sequelize';
 import type { AuthContext } from '../../core/auth';
 import { sequelize } from '../../core/db';
 import { filterSql, scopeOf } from '../../core/scope';
+import { SUPPLIER } from './context';
 import type { PrematureQuery } from './schemas';
 
 /** How each grouping names its rows; batches are per item, since batch numbers repeat across suppliers. */
 const GROUPS: Record<PrematureQuery['groupBy'], { key: string; label: string }> = {
   item: { key: 'p.id::text', label: 'p.name' },
   batch: { key: `p.id::text || ':' || COALESCE(fr.batch_number, '')`, label: `p.name || ' · ' || COALESCE(fr.batch_number, 'no batch recorded')` },
-  // The catalogue item's supplier as it is now
-  supplier: { key: `LOWER(COALESCE(NULLIF(TRIM(p.supplier), ''), '-'))`, label: `COALESCE(NULLIF(TRIM(p.supplier), ''), 'Supplier not recorded')` },
+  supplier: { key: `LOWER(COALESCE(${SUPPLIER}, '-'))`, label: `COALESCE(${SUPPLIER}, 'Supplier not recorded')` },
   brand: { key: `LOWER(COALESCE(NULLIF(TRIM(fr.brand), ''), '-'))`, label: `COALESCE(NULLIF(TRIM(fr.brand), ''), 'Brand not recorded')` },
   section: { key: 'sec.id::text', label: `COALESCE(sec.name, 'No section')` },
   jobTitle: { key: 'j.id::text', label: `COALESCE(j.name, 'No job title')` },
