@@ -123,7 +123,7 @@ const writeNarrative = async (auth: AuthContext, input: ReportInput, title: stri
   const messages: Run['messages'] = [{ role: 'user', content: prompt }];
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await runAgent({ auth, kind: 'report', tier: 'large', system: prompts.system.text, messages, effort: 'medium', maxTokens: 6000, tools: false, signal });
+      const result = await runAgent({ auth, kind: 'report', tier: 'large', system: prompts.system.text, messages, effort: 'medium', maxTokens: 10000, tools: false, signal });
       const narrative = result.complete ? parseNarrative(result.text) : null;
       // A reply cut short or empty will not improve by asking again for the same thing
       if (narrative || !result.complete || !result.text.trim()) return narrative;

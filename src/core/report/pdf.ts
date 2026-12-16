@@ -1,5 +1,5 @@
 import { chartHeight, chartSvg } from './chart';
-import { BODY, INK, LINE, MUTED, TONES, ZEBRA, actionTable, boldRuns, columnShares, plain, prepare, toneBar, type TableBlock } from './theme';
+import { BODY, COVER_EYEBROW, GOLD, INK, LINE, MUTED, ON_ACCENT_LINE, ON_ACCENT_MUTED, TONES, ZEBRA, actionTable, boldRuns, columnShares, plain, prepare, toneBar, type TableBlock } from './theme';
 import type { Block, Brand, Chart, Kpi, ReportDoc, Section, Tone } from './types';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFDocument = require('pdfkit');
@@ -17,9 +17,12 @@ const safe = (s: string) =>
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
+    // A soft hyphen would let a line break inside a word
+    .replace(/\u00ad/g, '')
     .replace(/[^\x00-\xff•]/g, '');
 
 const flat = (text: string) => plain(safe(text));
+const BODY_SIZE = 10.5;
 const safeChart = (c: Chart): Chart => ({ ...c, title: safe(c.title), unit: c.unit && safe(c.unit), categories: c.categories.map(safe), series: c.series.map((x) => ({ ...x, name: safe(x.name) })) });
 
 class Writer {
@@ -75,46 +78,59 @@ class Writer {
   }
 
   rich(text: string, size: number, opts: Record<string, unknown> = {}, color = BODY) {
-    const parts = boldRuns(safe(text));
+    // Justified text drops a space that opens a continued run, so it ends the run before instead
+    const parts = boldRuns(safe(text)).map((p, i, all) => ({ ...p, text: (i > 0 ? p.text.replace(/^ +/, '') : p.text) + (/^ /.test(all[i + 1]?.text ?? '') ? ' ' : '') }));
     this.doc.fontSize(size).fillColor(color);
     parts.forEach((p, i) =>
-      this.doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').text(p.text, { lineGap: 2.2, ...opts, continued: i < parts.length - 1 }),
+      this.doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').text(p.text, { lineGap: 3, ...opts, continued: i < parts.length - 1 }),
     );
   }
 
+  /** A page of its own: the logo and organisation above, the title in the middle, document control below */
   cover() {
     const { doc, brand, report } = this;
-    const top = 36;
-    const logoW = this.logo(this.left, top, [120, 52]) ? 132 : 0;
-    const right = this.left + this.width;
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(INK).text(safe(brand.organisation), this.left + logoW, top + 2, { width: this.width - logoW, align: 'right' });
-    doc.font('Helvetica').fontSize(8.5).fillColor(MUTED);
+    const pageW = doc.page.width;
+    const pageH = doc.page.height;
+    const top = 56;
+    const logoW = this.logo(this.left, top, [190, 84]) ? 206 : 0;
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(INK).text(safe(brand.organisation), this.left + logoW, top + 4, { width: this.width - logoW, align: 'right' });
+    doc.font('Helvetica').fontSize(9).fillColor(MUTED);
     [brand.site, ...brand.address].filter(Boolean).forEach((l) => doc.text(safe(l), { width: this.width - logoW, align: 'right' }));
-    const ruleY = Math.max(doc.y, top + 56) + 10;
-    doc.rect(this.left, ruleY, this.width, 2.5).fill(brand.accent);
-    doc.rect(this.left, ruleY + 2.5, this.width * 0.22, 2.5).fill('#d4a017');
 
-    doc.y = ruleY + 24;
+    const panel = Math.round(pageH * (report.orientation === 'landscape' ? 0.5 : 0.6));
+    doc.y = Math.max(doc.y + 40, panel * 0.38);
     doc.x = this.left;
-    doc.font('Helvetica-Bold').fontSize(22).fillColor(INK).text(safe(report.title.toUpperCase()), { characterSpacing: 0.3 });
-    if (report.subtitle) doc.moveDown(0.15).font('Helvetica').fontSize(12).fillColor(brand.accent).text(safe(report.subtitle));
-    if (report.meta?.length) {
-      doc.moveDown(0.6);
-      const col = this.width / 2;
-      const y0 = doc.y;
-      report.meta.forEach((m, i) => {
-        const x = this.left + (i % 2) * col;
-        const y = y0 + Math.floor(i / 2) * 15;
-        doc.font('Helvetica-Bold').fontSize(8.5).fillColor(MUTED).text(`${safe(m.label).toUpperCase()}`, x, y, { width: 92, lineBreak: false });
-        doc.font('Helvetica').fontSize(9).fillColor(BODY).text(safe(m.value), x + 94, y - 0.5, { width: col - 100, lineBreak: false, ellipsis: true });
-      });
-      doc.y = y0 + Math.ceil(report.meta.length / 2) * 15;
-      doc.x = this.left;
-    }
-    if (report.notice) doc.moveDown(0.5).font('Helvetica-Oblique').fontSize(8.5).fillColor(MUTED).text(safe(report.notice), this.left, doc.y, { width: this.width });
-    doc.moveDown(0.4);
-    doc.moveTo(this.left, doc.y).lineTo(right, doc.y).lineWidth(0.6).strokeColor(LINE).stroke();
-    doc.moveDown(0.8);
+    doc.rect(this.left, doc.y, 44, 4).fill(GOLD);
+    doc.moveDown(1.2);
+    doc.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text(COVER_EYEBROW, this.left, doc.y, { characterSpacing: 2 });
+    doc.moveDown(0.5);
+    doc.font('Helvetica-Bold').fontSize(30).fillColor(INK).text(safe(report.title.toUpperCase()), { width: this.width, lineGap: 2, characterSpacing: 0.4 });
+    if (report.subtitle) doc.moveDown(0.3).font('Helvetica').fontSize(14).fillColor(brand.accent).text(safe(report.subtitle), { width: this.width });
+
+    // Document control on a full-bleed panel in the brand colour
+    doc.rect(0, panel, pageW, pageH - panel).fill(brand.accent);
+    doc.rect(0, panel, pageW, 4).fill(GOLD);
+    let y = panel + 40;
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(GOLD).text('DOCUMENT CONTROL', this.left, y, { characterSpacing: 1.6 });
+    y += 24;
+    const labelW = 120;
+    (report.meta ?? []).forEach((m) => {
+      const value = safe(m.value);
+      const h = doc.font('Helvetica').fontSize(11).heightOfString(value, { width: this.width - labelW });
+      doc.font('Helvetica-Bold').fontSize(8.5).fillColor(ON_ACCENT_MUTED).text(safe(m.label).toUpperCase(), this.left, y + 2, { width: labelW, characterSpacing: 0.6 });
+      doc.font('Helvetica').fontSize(11).fillColor('#ffffff').text(value, this.left + labelW, y, { width: this.width - labelW });
+      y += h + 9;
+      doc.moveTo(this.left, y - 4).lineTo(this.left + this.width, y - 4).lineWidth(0.4).strokeColor(ON_ACCENT_LINE).stroke();
+      y += 4;
+    });
+    if (report.notice) doc.font('Helvetica-Oblique').fontSize(9).fillColor(ON_ACCENT_MUTED).text(safe(report.notice), this.left, y + 8, { width: this.width, align: 'justify', lineGap: 1.5 });
+    const foot = [brand.organisation, brand.site].filter(Boolean).map(safe).join('  ·  ');
+    // Writing low on the page must not trigger pdfkit's automatic page break
+    const margins = doc.page.margins;
+    doc.page.margins = { ...margins, bottom: 0 };
+    doc.font('Helvetica').fontSize(8).fillColor(ON_ACCENT_MUTED).text(foot, this.left, pageH - 44, { width: this.width, lineBreak: false });
+    doc.page.margins = margins;
+    this.newPage();
   }
 
   heading(number: string, title: string, level: number, next = 60) {
@@ -134,19 +150,19 @@ class Writer {
   paragraph(text: string) {
     this.room(30);
     this.doc.x = this.left;
-    this.rich(text, 10, { width: this.width });
-    this.doc.moveDown(0.6);
+    this.rich(text, BODY_SIZE, { width: this.width, align: 'justify' });
+    this.doc.moveDown(0.7);
   }
 
   bullets(items: string[], numbered?: boolean) {
     items.forEach((item, i) => {
       this.room(24);
       const y = this.doc.y;
-      this.doc.font('Helvetica-Bold').fontSize(10).fillColor(this.brand.accent).text(numbered ? `${i + 1}.` : '•', this.left + 4, y, { width: 16 });
+      this.doc.font('Helvetica-Bold').fontSize(BODY_SIZE).fillColor(this.brand.accent).text(numbered ? `${i + 1}.` : '•', this.left + 4, y, { width: 16 });
       this.doc.y = y;
       this.doc.x = this.left + 20;
-      this.rich(item, 10, { width: this.width - 20 });
-      this.doc.moveDown(0.25);
+      this.rich(item, BODY_SIZE, { width: this.width - 20, align: 'justify' });
+      this.doc.moveDown(0.35);
     });
     this.doc.x = this.left;
     this.doc.moveDown(0.4);
@@ -249,7 +265,7 @@ class Writer {
     const { doc } = this;
     const t = TONES[tone];
     const inner = this.width - 24;
-    const h = (title ? doc.font('Helvetica-Bold').fontSize(9.5).heightOfString(safe(title), { width: inner }) + 3 : 0) + doc.font('Helvetica').fontSize(9.5).heightOfString(flat(text), { width: inner, lineGap: 2.2 }) + 18;
+    const h = (title ? doc.font('Helvetica-Bold').fontSize(9.5).heightOfString(safe(title), { width: inner }) + 3 : 0) + doc.font('Helvetica').fontSize(9.5).heightOfString(flat(text), { width: inner, lineGap: 3 }) + 18;
     this.room(h + 8);
     const y = doc.y;
     doc.rect(this.left, y, this.width, h).fill(t.fill);
@@ -257,7 +273,7 @@ class Writer {
     doc.x = this.left + 14;
     doc.y = y + 9;
     if (title) doc.font('Helvetica-Bold').fontSize(9.5).fillColor(t.text).text(safe(title), { width: inner }).moveDown(0.15);
-    this.rich(text, 9.5, { width: inner }, t.text);
+    this.rich(text, 9.5, { width: inner, align: 'justify' }, t.text);
     doc.y = y + h + 8;
     doc.x = this.left;
     doc.moveDown(0.3);
@@ -290,24 +306,22 @@ class Writer {
     s.sections?.forEach((child, i) => this.section(child, [...number, i + 1]));
   }
 
-  /** Running header from page 2, and a footer with the disclaimer and page numbers on every page */
+  /** Running header and footer on every page after the cover, numbered from the first content page */
   frame() {
     const { doc, brand, report } = this;
     const range = doc.bufferedPageRange();
-    for (let i = range.start; i < range.start + range.count; i++) {
+    for (let i = range.start + 1; i < range.start + range.count; i++) {
       doc.switchToPage(i);
       // Writing in the margins must not trigger pdfkit's automatic page breaks
       const margins = doc.page.margins;
       doc.page.margins = { top: 0, bottom: 0, left: margins.left, right: margins.right };
-      if (i > range.start) {
-        this.logo(this.left, 22, [60, 26]);
-        doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(`${safe(brand.organisation)}  ·  ${safe(report.title)}`, this.left, 30, { width: this.width, align: 'right', lineBreak: false });
-        doc.moveTo(this.left, 52).lineTo(this.left + this.width, 52).lineWidth(0.6).strokeColor(LINE).stroke();
-      }
+      this.logo(this.left, 22, [60, 26]);
+      doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(`${safe(brand.organisation)}  ·  ${safe(report.title)}`, this.left, 30, { width: this.width, align: 'right', lineBreak: false });
+      doc.moveTo(this.left, 52).lineTo(this.left + this.width, 52).lineWidth(0.6).strokeColor(LINE).stroke();
       const fy = doc.page.height - 42;
       doc.moveTo(this.left, fy - 6).lineTo(this.left + this.width, fy - 6).lineWidth(0.6).strokeColor(LINE).stroke();
       doc.font('Helvetica').fontSize(7).fillColor(MUTED).text(safe(brand.footer), this.left, fy, { width: this.width - 70, lineBreak: true, height: 22, ellipsis: true });
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text(`Page ${i - range.start + 1} of ${range.count}`, this.left + this.width - 70, fy, { width: 70, align: 'right', lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text(`Page ${i - range.start} of ${range.count - 1}`, this.left + this.width - 70, fy, { width: 70, align: 'right', lineBreak: false });
       doc.page.margins = margins;
     }
   }

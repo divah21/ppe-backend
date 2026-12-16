@@ -22,7 +22,7 @@ import {
 } from 'docx';
 import { imageSize } from './brand';
 import { chartHeight, chartSvg } from './chart';
-import { BODY as BODY_HEX, INK as INK_HEX, LINE as LINE_HEX, MUTED as MUTED_HEX, TONES, ZEBRA, actionTable, boldRuns, columnShares, plain, prepare, toneBar, type TableBlock } from './theme';
+import { BODY as BODY_HEX, COVER_EYEBROW, GOLD as GOLD_HEX, INK as INK_HEX, LINE as LINE_HEX, MUTED as MUTED_HEX, ON_ACCENT_MUTED as ON_ACCENT_MUTED_HEX, TONES, ZEBRA, actionTable, boldRuns, columnShares, plain, prepare, toneBar, type TableBlock } from './theme';
 import type { Block, Brand, Kpi, ReportDoc, Section } from './types';
 
 const FONT = 'Arial';
@@ -31,6 +31,10 @@ const INK = hex(INK_HEX);
 const BODY = hex(BODY_HEX);
 const MUTED = hex(MUTED_HEX);
 const LINE = hex(LINE_HEX);
+const GOLD = hex(GOLD_HEX);
+const ON_ACCENT_MUTED = hex(ON_ACCENT_MUTED_HEX);
+// Body text, in half-points
+const BODY_SIZE = 21;
 
 const fit = (data: Buffer, maxW: number, maxH: number) => {
   const { width, height } = imageSize(data) ?? { width: 200, height: 100 };
@@ -39,7 +43,7 @@ const fit = (data: Buffer, maxW: number, maxH: number) => {
 };
 
 const runs = (text: string, o: { size?: number; color?: string } = {}) =>
-  boldRuns(text).map((p) => new TextRun({ text: p.text, bold: p.bold, font: FONT, size: o.size ?? 20, color: o.color ?? BODY }));
+  boldRuns(text).map((p) => new TextRun({ text: p.text, bold: p.bold, font: FONT, size: o.size ?? BODY_SIZE, color: o.color ?? BODY }));
 
 const logoRun = (brand: Brand, maxW: number, maxH: number) =>
   brand.logo ? new ImageRun({ type: brand.logo.type === 'image/png' ? 'png' : 'jpg', data: brand.logo.data, transformation: fit(brand.logo.data, maxW, maxH) }) : null;
@@ -69,50 +73,79 @@ class Builder {
     return hex(this.brand.accent);
   }
 
-  cover() {
+  /** The cover page, a section of its own with no header or footer */
+  cover(): Array<Paragraph | Table> {
     const { brand, report } = this;
     const lines = [brand.site, ...brand.address].filter(Boolean);
-    const logo = logoRun(brand, 150, 66);
-    this.out.push(
-      new Table({
-        width: { size: this.width, type: WidthType.DXA },
-        borders: { ...noBorders, bottom: { style: BorderStyle.SINGLE, size: 18, color: this.accent } },
-        rows: [
-          new TableRow({
-            children: [
-              new TableCell({ width: { size: this.width / 2, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER, children: [new Paragraph({ children: logo ? [logo] : [] })] }),
-              new TableCell({
-                width: { size: this.width / 2, type: WidthType.DXA },
-                verticalAlign: VerticalAlign.CENTER,
-                children: [
-                  new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brand.organisation, bold: true, font: FONT, size: 22, color: INK })] }),
-                  ...lines.map((l) => new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: l, font: FONT, size: 17, color: MUTED })] })),
-                  new Paragraph({ spacing: { after: 120 } }),
-                ],
-              }),
-            ],
-          }),
-        ],
-      }),
-      new Paragraph({ spacing: { before: 360 }, children: [new TextRun({ text: report.title.toUpperCase(), bold: true, font: FONT, size: 40, color: INK })] }),
-    );
-    if (report.subtitle) this.out.push(new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: report.subtitle, font: FONT, size: 24, color: this.accent })] }));
-    if (report.meta?.length) {
-      const rows: TableRow[] = [];
-      for (let i = 0; i < report.meta.length; i += 2) {
-        rows.push(
-          new TableRow({
-            children: report.meta.slice(i, i + 2).flatMap((m) => [
-              new TableCell({ width: { size: 1500, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: m.label.toUpperCase(), bold: true, font: FONT, size: 16, color: MUTED })] })] }),
-              new TableCell({ width: { size: this.width / 2 - 1500, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: m.value, font: FONT, size: 18, color: BODY })] })] }),
-            ]),
-          }),
-        );
-      }
-      this.out.push(new Table({ width: { size: this.width, type: WidthType.DXA }, borders: noBorders, rows }));
-    }
-    if (report.notice) this.out.push(new Paragraph({ spacing: { before: 120 }, children: [new TextRun({ text: report.notice, italics: true, font: FONT, size: 16, color: MUTED })] }));
-    this.out.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: LINE, space: 4 } }, spacing: { after: 240 } }));
+    const logo = logoRun(brand, 230, 100);
+    const cell = (children: Paragraph[], w: number) => new TableCell({ width: { size: w, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER, children });
+    const masthead = new Table({
+      width: { size: this.width, type: WidthType.DXA },
+      borders: noBorders,
+      rows: [
+        new TableRow({
+          children: [
+            cell([new Paragraph({ children: logo ? [logo] : [] })], this.width / 2),
+            cell(
+              [
+                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brand.organisation, bold: true, font: FONT, size: 22, color: INK })] }),
+                ...lines.map((l) => new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: l, font: FONT, size: 18, color: MUTED })] })),
+              ],
+              this.width / 2,
+            ),
+          ],
+        }),
+      ],
+    });
+    const onAccent = (text: string, o: { size: number; bold?: boolean; italics?: boolean; color?: string }) =>
+      new TextRun({ text, font: FONT, size: o.size, bold: o.bold, italics: o.italics, color: o.color ?? 'FFFFFF' });
+    const fill = { type: ShadingType.CLEAR, color: 'auto', fill: this.accent };
+    const label = 2300;
+    const gap = report.orientation === 'landscape' ? 0.3 : 1;
+    const control = new Table({
+      width: { size: this.width, type: WidthType.DXA },
+      borders: { ...noBorders, top: { style: BorderStyle.SINGLE, size: 36, color: GOLD } },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              columnSpan: 2,
+              shading: fill,
+              margins: { top: 360, bottom: 120, left: 360, right: 360 },
+              children: [new Paragraph({ children: [onAccent('DOCUMENT CONTROL', { size: 17, bold: true, color: GOLD })] })],
+            }),
+          ],
+        }),
+        ...(report.meta ?? []).map(
+          (m) =>
+            new TableRow({
+              children: [
+                new TableCell({ width: { size: label, type: WidthType.DXA }, shading: fill, margins: { top: 90, bottom: 90, left: 360 }, children: [new Paragraph({ children: [onAccent(m.label.toUpperCase(), { size: 16, bold: true, color: ON_ACCENT_MUTED })] })] }),
+                new TableCell({ width: { size: this.width - label, type: WidthType.DXA }, shading: fill, margins: { top: 90, bottom: 90, right: 360 }, children: [new Paragraph({ children: [onAccent(m.value, { size: 22 })] })] }),
+              ],
+            }),
+        ),
+        new TableRow({
+          children: [
+            new TableCell({
+              columnSpan: 2,
+              shading: fill,
+              margins: { top: 200, bottom: 360, left: 360, right: 360 },
+              children: report.notice ? [new Paragraph({ alignment: AlignmentType.BOTH, children: [onAccent(report.notice, { size: 17, italics: true, color: ON_ACCENT_MUTED })] })] : [new Paragraph({})],
+            }),
+          ],
+        }),
+      ],
+    });
+    return [
+      masthead,
+      new Paragraph({ spacing: { before: 2600 * gap }, border: { top: { style: BorderStyle.SINGLE, size: 24, color: GOLD, space: 12 } }, indent: { right: this.width - 900 }, children: [] }),
+      new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: COVER_EYEBROW, bold: true, font: FONT, size: 18, color: GOLD, characterSpacing: 40 })] }),
+      new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: report.title.toUpperCase(), bold: true, font: FONT, size: 60, color: INK })] }),
+      ...(report.subtitle ? [new Paragraph({ children: [new TextRun({ text: report.subtitle, font: FONT, size: 28, color: this.accent })] })] : []),
+      new Paragraph({ spacing: { before: 2000 * gap } }),
+      control,
+    ];
   }
 
   heading(number: string, title: string, level: number) {
@@ -210,15 +243,16 @@ class Builder {
   }
 
   block(b: Block) {
-    if (b.kind === 'paragraph') this.out.push(new Paragraph({ spacing: { after: 140, line: 276 }, children: runs(b.text) }));
+    if (b.kind === 'paragraph') this.out.push(new Paragraph({ alignment: AlignmentType.BOTH, spacing: { after: 160, line: 288 }, children: runs(b.text) }));
     else if (b.kind === 'bullets')
       b.items.forEach((item, i) =>
         this.out.push(
           new Paragraph({
-            spacing: { after: 80, line: 264 },
+            alignment: AlignmentType.BOTH,
+            spacing: { after: 100, line: 276 },
             indent: { left: 360, hanging: 260 },
             tabStops: [{ type: TabStopType.LEFT, position: 360 }],
-            children: [new TextRun({ text: b.numbered ? `${i + 1}.\t` : '•\t', bold: true, font: FONT, size: 20, color: this.accent }), ...runs(item)],
+            children: [new TextRun({ text: b.numbered ? `${i + 1}.\t` : '•\t', bold: true, font: FONT, size: BODY_SIZE, color: this.accent }), ...runs(item)],
           }),
         ),
       );
@@ -239,7 +273,7 @@ class Builder {
                   margins: { top: 100, bottom: 100, left: 160, right: 160 },
                   children: [
                     ...(b.title ? [new Paragraph({ children: [new TextRun({ text: b.title, bold: true, font: FONT, size: 19, color: INK })] })] : []),
-                    new Paragraph({ children: runs(b.text, { size: 19 }) }),
+                    new Paragraph({ alignment: AlignmentType.BOTH, children: runs(b.text, { size: 19 }) }),
                   ],
                 }),
               ],
@@ -258,19 +292,22 @@ class Builder {
 
   build() {
     const { brand, report } = this;
-    this.cover();
+    const cover = this.cover();
     report.sections.forEach((s, i) => this.section(s, [i + 1]));
     const small = logoRun(brand, 70, 30);
     const landscape = report.orientation === 'landscape';
-    const footer = () =>
-      new Footer({
+    const page = {
+      size: { ...PAGE, orientation: landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+      margin: { top: 1300, bottom: 1200, left: SIDE, right: SIDE, header: 500, footer: 500 },
+    };
+    const footer = new Footer({
         children: [
           new Paragraph({
             tabStops: [{ type: TabStopType.RIGHT, position: this.width }],
             border: { top: { style: BorderStyle.SINGLE, size: 4, color: LINE, space: 4 } },
             children: [
               new TextRun({ text: brand.footer, font: FONT, size: 14, color: MUTED }),
-              new TextRun({ children: ['\tPage ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], bold: true, font: FONT, size: 16, color: MUTED }),
+              new TextRun({ children: ['\tPage ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES_IN_SECTION], bold: true, font: FONT, size: 16, color: MUTED }),
             ],
           }),
         ],
@@ -281,16 +318,10 @@ class Builder {
         title: report.title,
         styles: { default: { document: { run: { font: FONT, size: 20 } } } },
         sections: [
+          { properties: { page: { ...page, margin: { ...page.margin, top: 1000 } } }, children: cover },
           {
-            properties: {
-              titlePage: true,
-              page: {
-                size: { ...PAGE, orientation: landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-                margin: { top: 1300, bottom: 1200, left: SIDE, right: SIDE, header: 500, footer: 500 },
-              },
-            },
+            properties: { page: { ...page, pageNumbers: { start: 1 } } },
             headers: {
-              first: new Header({ children: [] }),
               default: new Header({
                 children: [
                   new Paragraph({
@@ -301,7 +332,7 @@ class Builder {
                 ],
               }),
             },
-            footers: { first: footer(), default: footer() },
+            footers: { default: footer },
             children: this.out,
           },
         ],

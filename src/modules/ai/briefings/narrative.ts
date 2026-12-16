@@ -1,19 +1,20 @@
 import { z } from 'zod';
-import type { Section } from '../../../core/report';
+import { longDate, type Section } from '../../../core/report';
 import type { Briefing, Narrative } from './types';
 
 const text = (max: number) => z.string().trim().max(max);
 const narrativeSchema = z.object({
-  summary: text(2500),
-  analysis: z.record(text(2000)).default({}),
-  observations: z.array(text(600)).max(8).default([]),
+  summary: text(6000),
+  analysis: z.record(text(5000)).default({}),
+  observations: z.array(text(800)).max(8).default([]),
   actions: z
     .array(
       z.object({
         issue: text(300),
         recommendation: text(400),
         owner: text(80),
-        due: text(40),
+        // Asked for as 5 Mar 2026, but models often reply in ISO
+        due: text(40).transform((d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T12:00:00Z`).toISOString().startsWith(d) ? longDate(d) : d)),
         priority: z.enum(['high', 'medium', 'low']).optional(),
       }),
     )
