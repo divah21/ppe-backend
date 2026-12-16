@@ -79,27 +79,23 @@ const usersWithRole = async (role: string, where: Record<string, unknown> = {}) 
 /** Who the request is for; bulk requests stock a department store and visitor requests have no employee. */
 export const employeeOf = (r: Row) => {
   const e = r.targetEmployee;
-  if (!e) {
-    const department = esc(r.department?.name ?? 'N/A');
-    const forStore = r.kind === 'DEPARTMENT';
-    const visitor = r.visitorName as string | null | undefined;
+  if (e) {
     return {
-      firstName: forStore ? department : esc(visitor ?? 'Visitor'),
-      lastName: forStore ? 'store' : visitor ? '(visitor)' : '',
-      worksNumber: forStore ? 'Department stock' : 'Visitor',
-      email: null,
-      section: esc(r.section?.name ?? 'N/A'),
-      department,
+      firstName: esc(e.firstName),
+      lastName: esc(e.lastName),
+      worksNumber: esc(e.worksNumber ?? 'N/A'),
+      email: (e.email as string | null) ?? null,
+      section: esc(e.section?.name ?? 'N/A'),
+      department: esc(e.section?.department?.name ?? 'N/A'),
     };
   }
-  return {
-    firstName: esc(e?.firstName ?? 'Visitor'),
-    lastName: esc(e?.lastName ?? ''),
-    worksNumber: esc(e?.worksNumber ?? 'N/A'),
-    email: (e?.email as string | null) ?? null,
-    section: esc(e?.section?.name ?? 'N/A'),
-    department: esc(e?.section?.department?.name ?? 'N/A'),
-  };
+  const department = esc(r.department?.name ?? 'N/A');
+  const section = esc(r.section?.name ?? 'N/A');
+  if (r.kind === 'DEPARTMENT') {
+    return { firstName: department, lastName: 'store', worksNumber: 'Department stock', email: null, section, department };
+  }
+  const visitor = r.visitorName as string | null | undefined;
+  return { firstName: esc(visitor ?? 'Visitor'), lastName: visitor ? '(visitor)' : '', worksNumber: 'Visitor', email: null, section, department };
 };
 
 const requestFor = (r: Row) => ({
