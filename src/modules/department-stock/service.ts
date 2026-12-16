@@ -8,6 +8,7 @@ import { assertEmployable } from '../employees/lifecycle';
 import { closePrevious, RENEWING_TYPES, allocationType, nextRenewal, spendBudget } from '../requests/fulfil';
 import { dueDates, matrixFor } from '../requests/eligibility';
 import { notifyNextApprovers } from '../requests/notify';
+import { batchMatch } from '../stock/service';
 import { stampStage } from '../requests/service';
 import { OWN_REFUSAL, isOwnRequest } from '../requests/workflow';
 import { adjustmentType, noteMovement, restoreStock } from '../stock/ledger';
@@ -342,7 +343,7 @@ export const returnToMain = (auth: AuthContext, lineId: string, input: StoreRetu
     const reason = ['From ' + line.location, input.note].filter(Boolean).join(': ');
     const same = (col: string, v: string | null) => (v ? { [col]: { [Op.iLike]: v } } : { [col]: { [Op.or]: [null, ''] } });
     const main = await models.Stock.findOne({
-      where: { [Op.and]: [{ ppeItemId: line.ppe_item_id }, same('size', line.size), same('color', line.color), { gender: line.gender ? line.gender.toLowerCase() : null }, { batchNumber: { [Op.or]: [null, ''] } }] },
+      where: { [Op.and]: [{ ppeItemId: line.ppe_item_id }, same('size', line.size), same('color', line.color), { gender: line.gender ? line.gender.toLowerCase() : null }, batchMatch(null)] },
       order: [['createdAt', 'ASC']],
       transaction: t,
       lock: t.LOCK.UPDATE,
