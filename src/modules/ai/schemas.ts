@@ -31,3 +31,23 @@ export const reportBody = z
 export type ReportInput = z.infer<typeof reportBody>;
 
 export const downloadQuery = z.object({ format: z.enum(['docx', 'pdf']).default('docx') });
+
+export const messageBody = z.object({
+  content: z.string().trim().min(1).max(4000),
+  /** The app page the question was asked from, e.g. by the side panel; only a path, so no page text reaches the prompt */
+  page: z
+    .string()
+    .trim()
+    .max(120)
+    .regex(/^\/v2(\/[\w-]+)*\/?$/, 'Not an app page')
+    .optional(),
+});
+export type MessageInput = z.infer<typeof messageBody>;
+
+export const conversationListQuery = z.object({
+  q: z.string().trim().max(200).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const renameBody = z.object({ title: z.string().trim().min(1).max(120) });

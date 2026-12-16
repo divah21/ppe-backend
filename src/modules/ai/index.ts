@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { audit } from '../../core/audit';
 import { ROLES, getAuth, requireRole } from '../../core/auth';
-import { conflict } from '../../core/errors';
-import { ok, parse, route, uuidParam } from '../../core/http';
+import { AppError, conflict } from '../../core/errors';
+import { ok, paged, parse, route, uuidParam } from '../../core/http';
+import { logger } from '../../core/logger';
+import { openStream } from '../../core/sse';
 import { defineModule } from '../../core/module';
 import { aiSite, aiUser, canUseAi } from './access';
-import { aiConfigured } from './agent';
+import { Cancelled, aiConfigured } from './agent';
 import { toDocx, toPdf } from './render';
-import { chatBody, downloadQuery, reportBody } from './schemas';
+import { deleteConversation, getConversation, listConversations, ownConversation, renameConversation, sendMessage } from './conversations';
+import { chatBody, conversationListQuery, downloadQuery, messageBody, renameBody, reportBody } from './schemas';
 import { chat, getReport, listReports, startReport } from './service';
 import { budgetStatus, usageByUser } from './usage';
 
@@ -29,6 +32,63 @@ router.post(
     const result = await chat(getAuth(req), input);
     await audit(req, 'AI_CHAT', 'AI', null, { looked: result.steps });
     ok(res, result);
+  })
+);
+
+router.get(
+  '/conversations',
+  aiUser,
+  route(async (req, res) => {
+    const query = parse(conversationListQuery, req.query);
+    const { rows, total } = await listConversations(getAuth(req), query);
+    paged(res, rows, total, query);
+  })
+);
+
+router.get('/conversations/:id', aiUser, route(async (req, res) => ok(res, await getConversation(getAuth(req), parse(uuidParam, req.params).id))));
+
+router.patch(
+  '/conversations/:id',
+  aiUser,
+  route(async (req, res) => ok(res, await renameConversation(getAuth(req), parse(uuidParam, req.params).id, parse(renameBody, req.body).title)))
+);
+
+router.delete(
+  '/conversations/:id',
+  aiUser,
+  route(async (req, res) => {
+    await deleteConversation(getAuth(req), parse(uuidParam, req.params).id);
+    ok(res, { deleted: true });
+  })
+);
+
+/**
+ * Asks Abi in a conversation (a new one without an id) and streams the answer as server-sent events:
+ * conversation, step, delta, reset, sources, then done or error.
+ */
+router.post(
+  ['/conversations/messages', '/conversations/:id/messages'],
+  aiUser,
+  route(async (req, res) => {
+    const auth = getAuth(req);
+    const id = req.params.id ? parse(uuidParam, req.params).id : null;
+    const input = parse(messageBody, req.body);
+    // A missing conversation is a plain 404, before the stream starts
+    if (id) await ownConversation(auth, id);
+    // Closing the chat aborts the signal, so no model keeps running (or spending) for nobody
+    const stream = openStream(res);
+    let result: Awaited<ReturnType<typeof sendMessage>> | null = null;
+    try {
+      result = await sendMessage(auth, id, input, stream.emit, stream.signal);
+    } catch (err) {
+      if (!(err instanceof Cancelled)) {
+        if (!(err instanceof AppError)) logger.error({ err: (err as Error).message }, 'Abi chat failed');
+        stream.emit('error', { message: err instanceof AppError ? err.message : 'Abi could not answer that. Try again.' });
+      }
+    } finally {
+      stream.close();
+    }
+    if (result) await audit(req, 'AI_CHAT', 'AI', null, { looked: result.steps, conversationId: result.conversationId });
   })
 );
 
