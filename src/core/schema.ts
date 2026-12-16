@@ -640,4 +640,21 @@ export const ensureReporting = () =>
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     ALTER TABLE ai_reports ADD COLUMN IF NOT EXISTS doc JSONB;
+
+    CREATE TABLE IF NOT EXISTS ai_prompts (
+      key VARCHAR(60) NOT NULL,
+      version INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      note VARCHAR(300),
+      status VARCHAR(10) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'retired')),
+      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      activated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      activated_at TIMESTAMPTZ,
+      PRIMARY KEY (key, version)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ai_prompts_one_active ON ai_prompts (key) WHERE status = 'active';
+    -- Which prompt versions wrote each answer and report, e.g. {"chat.system": 3}
+    ALTER TABLE ai_messages ADD COLUMN IF NOT EXISTS prompt_versions JSONB;
+    ALTER TABLE ai_reports ADD COLUMN IF NOT EXISTS prompt_versions JSONB;
   `);
