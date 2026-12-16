@@ -234,6 +234,10 @@ const assertExpected = (expected: number | undefined, current: number) => {
 export const genderMatch = (gender: string | null): WhereOptions =>
   gender === 'unisex' || gender === null ? { [Op.or]: [{ gender: 'unisex' }, { gender: null }] } : { gender };
 
+/** Lines of one batch; older lines saved a missing batch as an empty string. */
+export const batchMatch = (batchNumber: string | null | undefined): WhereOptions =>
+  batchNumber ? { batchNumber } : { [Op.or]: [{ batchNumber: null }, { batchNumber: '' }] };
+
 const lockStock = (id: string, t: Transaction) =>
   models.Stock.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
 
@@ -257,7 +261,7 @@ export const createStock = async (input: StockCreateInput) => {
     const variant = { ...place, gender: input.gender };
     const match = { ...place, ...genderMatch(input.gender) };
     const existing = await models.Stock.findOne({
-      where: { ...match, batchNumber: input.batchNumber || null } as WhereOptions,
+      where: { [Op.and]: [match, batchMatch(input.batchNumber)] },
       order: [['createdAt', 'ASC']],
       transaction: t,
       lock: t.LOCK.UPDATE,

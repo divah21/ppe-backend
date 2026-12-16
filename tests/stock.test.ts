@@ -402,6 +402,12 @@ describe('stock review fixes', () => {
     expect(await models.Stock.findByPk(old.id)).toMatchObject({ quantity: 4, batchNumber: 'zz-OLD' });
   });
 
+  it('tops up an older line saved with an empty batch when no batch is given', async () => {
+    const legacy = await fx.make('Stock', { ppeItemId: gloves.id, color: 'zz-grey', batchNumber: '', quantity: 2, unitPriceUSD: 1 });
+    const res = await write(stores, 'post', '/api/v2/stock').send({ ppeItemId: gloves.id, color: 'zz-grey', quantity: 3, unitPriceUSD: 1 });
+    expect(res.body.data).toMatchObject({ merged: true, stock: { id: legacy.id, quantity: 5 } });
+  });
+
   it('does not block on transactions that reference the PPE item', async () => {
     const t = await sequelize.transaction();
     // What a concurrent allocation insert's foreign key check holds on the item
