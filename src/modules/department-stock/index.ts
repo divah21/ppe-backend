@@ -4,8 +4,8 @@ import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
 import { getRequest } from '../requests/service';
-import { adjustBody, bulkRequestBody, returnBody, storeIssueBody, storeListQuery } from './schemas';
-import { adjustStoreLine, createBulkRequest, issueFromStore, listStoreLines, returnToMain, storeSummary } from './service';
+import { adjustBody, bulkRequestBody, minLevelBody, returnBody, storeIssueBody, storeListQuery } from './schemas';
+import { adjustStoreLine, createBulkRequest, issueFromStore, listStoreLines, returnToMain, setMinLevel, storeSummary } from './service';
 
 const router = Router();
 router.use(authenticate);
@@ -47,6 +47,18 @@ router.post(
   route(async (req, res) => {
     const result = await issueFromStore(getAuth(req), parse(storeIssueBody, req.body));
     await audit(req, 'DEPARTMENT_ISSUE', 'Employee', result.employeeId, { issued: result.issued, totalCost: result.totalCost });
+    ok(res, result);
+  })
+);
+
+router.put(
+  '/:id/min-level',
+  canRun,
+  route(async (req, res) => {
+    const id = parse(uuidParam, req.params).id;
+    const input = parse(minLevelBody, req.body);
+    const result = await setMinLevel(getAuth(req), id, input);
+    await audit(req, 'STOCK_MIN_LEVEL', 'DepartmentStock', id, input);
     ok(res, result);
   })
 );

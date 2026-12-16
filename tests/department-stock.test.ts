@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { QueryTypes } from 'sequelize';
 import { models, sequelize } from '../src/core/db';
 import { prepareV2 } from '../src/v2';
+import { departmentLowStockAlert } from '../src/modules/notifications/alerts';
 import { write } from './helpers';
 import { createRequestWorld, type RequestWorld } from './requests.fixtures';
 
@@ -127,5 +128,37 @@ describe('department stores', () => {
     expect((await w.agents.hodB.get(URL)).body.data).toEqual([]);
     expect((await w.agents.sectionRep.get(URL)).status).toBe(403);
     expect((await write(w.agents.stores, 'post', `${URL}/issue`).send({ employeeId: w.employees.empA1.id, items: [] })).status).toBe(403);
+  });
+
+  it('alerts the department and Stores once a day when a line is at or below the minimum its keepers set', async () => {
+    const line = (await storeLine(w.ppe.gloves.id))!;
+    expect((await write(w.agents.sheq, 'put', `${URL}/${line.id}/min-level`).send({ minLevel: 50 })).status).toBe(403);
+    expect((await write(w.agents.hodB, 'put', `${URL}/${line.id}/min-level`).send({ minLevel: 50 })).status).toBe(404);
+    expect((await write(w.agents.deptRep, 'put', `${URL}/${line.id}/min-level`).send({ minLevel: -1 })).status).toBe(422);
+    const set = await write(w.agents.deptRep, 'put', `${URL}/${line.id}/min-level`).send({ minLevel: line.quantity + 1 });
+    expect(set.body.data).toMatchObject({ minLevel: line.quantity + 1, lowStock: true });
+
+    const low = await w.agents.hod.get(URL).query({ lowStock: 'true', pageSize: 100 });
+    expect(low.body.data.map((l: { id: string }) => l.id)).toEqual([line.id]);
+    const summary = await w.agents.stores.get(`${URL}/summary`);
+    expect(summary.body.data.find((s: { department: { id: string } }) => s.department.id === w.a.department.id).lowLines).toBe(1);
+
+    const ids = [w.users.hod.id, w.users.deptRep.id, w.users.stores.id];
+    await sequelize.query(`DELETE FROM notifications WHERE user_id IN (:ids) AND type = 'department-stock.low'`, { replacements: { ids } });
+    await models.Setting.upsert({ category: 'features', key: 'inAppNotifications', value: 'true', valueType: 'boolean' });
+    await models.Setting.upsert({ category: 'features', key: 'departmentStores', value: 'true', valueType: 'boolean' });
+    expect(await departmentLowStockAlert()).toBeGreaterThan(0);
+    await departmentLowStockAlert();
+    const notices = await sequelize.query<{ user_id: string; title: string }>(
+      `SELECT user_id, title FROM notifications WHERE user_id IN (:ids) AND type = 'department-stock.low'`,
+      { replacements: { ids }, type: QueryTypes.SELECT }
+    );
+    expect(notices.filter((n) => n.user_id === w.users.hod.id)).toHaveLength(1);
+    expect(notices.find((n) => n.user_id === w.users.hod.id)!.title).toContain(w.a.department.name);
+    expect(notices.filter((n) => n.user_id === w.users.stores.id)).toHaveLength(1);
+    await sequelize.query(`DELETE FROM notifications WHERE user_id IN (:ids) AND type = 'department-stock.low'`, { replacements: { ids } });
+
+    const cleared = await write(w.agents.hod, 'put', `${URL}/${line.id}/min-level`).send({ minLevel: null });
+    expect(cleared.body.data).toMatchObject({ minLevel: null, lowStock: false });
   });
 });

@@ -11,7 +11,7 @@ import { notifyNextApprovers } from '../requests/notify';
 import { stampStage } from '../requests/service';
 import { OWN_REFUSAL, isOwnRequest } from '../requests/workflow';
 import { adjustmentType, noteMovement, restoreStock } from '../stock/ledger';
-import type { BulkRequestInput, StoreAdjustInput, StoreIssueInput, StoreListQuery, StoreReturnInput } from './schemas';
+import type { BulkRequestInput, StoreAdjustInput, StoreIssueInput, StoreListQuery, StoreMinLevelInput, StoreReturnInput } from './schemas';
 import { applyStoreDelta, departmentLocation } from './store';
 
 /** HODs and department reps run their department's store; admin may act for any department. */
@@ -52,6 +52,8 @@ type LineRow = {
   color: string | null;
   gender: string | null;
   quantity: number;
+  min_level: number | null;
+  low_stock: boolean;
   unit_cost: string | null;
   updated_at: Date;
   total: string;
@@ -66,15 +68,20 @@ const toLine = (r: LineRow) => ({
   color: r.color,
   gender: r.gender,
   quantity: Number(r.quantity),
+  minLevel: r.min_level,
+  lowStock: r.low_stock,
   unitCost: r.unit_cost === null ? null : Math.round(Number(r.unit_cost) * 100) / 100,
   value: r.unit_cost === null ? null : Math.round(Number(r.unit_cost) * Number(r.quantity) * 100) / 100,
   updatedAt: r.updated_at,
 });
 export type StoreLine = ReturnType<typeof toLine>;
 
+/** A line with a minimum, at or below it */
+export const storeLowSql = (t: string) => `${t}.min_level IS NOT NULL AND ${t}.quantity <= ${t}.min_level`;
+
 const LINE_SQL = `
   SELECT ds.id, ds.location_id, l.name AS location, l.department_id, d.name AS department,
-         ds.ppe_item_id, p.name, p.item_code, ds.size, ds.color, ds.gender, ds.quantity, ds.unit_cost, ds.updated_at,
+         ds.ppe_item_id, p.name, p.item_code, ds.size, ds.color, ds.gender, ds.quantity, ds.min_level, ${storeLowSql('ds')} AS low_stock, ds.unit_cost, ds.updated_at,
          COUNT(*) OVER () AS total
     FROM department_stocks ds
     JOIN stock_locations l ON l.id = ds.location_id
@@ -87,6 +94,7 @@ export const listStoreLines = async (auth: AuthContext, q: StoreListQuery) => {
     departmentId ? 'l.department_id = :departmentId' : 'TRUE',
     q.inStock === 'true' ? 'ds.quantity > 0' : q.inStock === 'false' ? 'ds.quantity = 0' : 'TRUE',
     q.q ? '(p.name ILIKE :q OR p.item_code ILIKE :q)' : 'TRUE',
+    q.lowStock ? storeLowSql('ds') : 'TRUE',
   ].join(' AND ');
   const rows = await sequelize.query<LineRow>(
     `${LINE_SQL} WHERE ${where}
@@ -113,10 +121,12 @@ export const storeSummary = async (auth: AuthContext) => {
     value: string;
     received: string;
     issued: string;
+    low: string;
   }>(
     `WITH held AS (
        SELECT location_id, COUNT(*) FILTER (WHERE quantity > 0) AS lines, SUM(quantity) AS units,
-              SUM(quantity * COALESCE(unit_cost, 0)) AS value
+              SUM(quantity * COALESCE(unit_cost, 0)) AS value,
+              COUNT(*) FILTER (WHERE ${storeLowSql('department_stocks')}) AS low
          FROM department_stocks GROUP BY location_id
      ), moved AS (
        SELECT location_id,
@@ -126,7 +136,7 @@ export const storeSummary = async (auth: AuthContext) => {
      )
      SELECT l.id AS location_id, l.name AS location, d.id AS department_id, d.name AS department,
             COALESCE(h.lines, 0) AS lines, COALESCE(h.units, 0) AS units, COALESCE(h.value, 0) AS value,
-            COALESCE(m.received, 0) AS received, COALESCE(m.issued, 0) AS issued
+            COALESCE(m.received, 0) AS received, COALESCE(m.issued, 0) AS issued, COALESCE(h.low, 0) AS low
        FROM stock_locations l
        JOIN departments d ON d.id = l.department_id
        LEFT JOIN held h ON h.location_id = l.id
@@ -143,6 +153,7 @@ export const storeSummary = async (auth: AuthContext) => {
     value: Math.round(Number(r.value) * 100) / 100,
     receivedLast30Days: Number(r.received),
     issuedLast30Days: Number(r.issued),
+    lowLines: Number(r.low),
   }));
 };
 
@@ -290,12 +301,18 @@ export const issueFromStore = (auth: AuthContext, input: StoreIssueInput) =>
     return { employeeId: employee.id as string, issued, totalCost: Math.round(totalCost * 100) / 100 };
   });
 
+/** Locks a line the caller keeps; admin may act on any. */
+const lockOwnLine = async (t: Transaction, auth: AuthContext, lineId: string) => {
+  const departmentId = actingDepartment(auth);
+  const line = await lockLine(t, lineId);
+  if (!line || (auth.role !== ROLES.ADMIN && line.department_id !== departmentId)) throw notFound('Stock line');
+  return line;
+};
+
 /** A count or loss in a department store, with its reason. */
 export const adjustStoreLine = (auth: AuthContext, lineId: string, input: StoreAdjustInput) =>
   inTransaction(async (t) => {
-    const departmentId = actingDepartment(auth);
-    const line = await lockLine(t, lineId);
-    if (!line || (auth.role !== ROLES.ADMIN && line.department_id !== departmentId)) throw notFound('Stock line');
+    const line = await lockOwnLine(t, auth, lineId);
     const left = await applyStoreDelta(t, line.id, input.change, {
       type: adjustmentType(input.reasonCode),
       reason: [input.reasonCode, input.note].filter(Boolean).join(': '),
@@ -304,12 +321,21 @@ export const adjustStoreLine = (auth: AuthContext, lineId: string, input: StoreA
     return { lineId: line.id, quantity: left };
   });
 
+/** The level at or below which the line counts as low and raises the daily alert. */
+export const setMinLevel = (auth: AuthContext, lineId: string, input: StoreMinLevelInput) =>
+  inTransaction(async (t) => {
+    const line = await lockOwnLine(t, auth, lineId);
+    await sequelize.query(`UPDATE department_stocks SET min_level = :minLevel, updated_at = NOW() WHERE id = :id`, {
+      replacements: { id: line.id, minLevel: input.minLevel },
+      transaction: t,
+    });
+    return { lineId: line.id, minLevel: input.minLevel, lowStock: input.minLevel !== null && line.quantity <= input.minLevel };
+  });
+
 /** Sends stock back from a department store to Main Stores, onto a matching unbatched line or a new one. */
 export const returnToMain = (auth: AuthContext, lineId: string, input: StoreReturnInput) =>
   inTransaction(async (t) => {
-    const departmentId = actingDepartment(auth);
-    const line = await lockLine(t, lineId);
-    if (!line || (auth.role !== ROLES.ADMIN && line.department_id !== departmentId)) throw notFound('Stock line');
+    const line = await lockOwnLine(t, auth, lineId);
     const left = await applyStoreDelta(t, line.id, -input.quantity, { type: 'TRANSFER', reason: ['To Main Stores', input.note].filter(Boolean).join(': ') });
     if (left === null) throw invalid('quantity', `Only ${line.quantity} in the store`);
 

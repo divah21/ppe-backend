@@ -8,18 +8,23 @@ import { awaitingRenewal, dueSql } from '../allocations/rules';
 import { budgetSummary } from '../budgets/service';
 import { settingValue } from '../settings/service';
 import { lowSql } from '../stock/service';
+import { isEnabled } from '../../core/features';
+import { storeLowSql } from '../department-stock/service';
 import { inApp, notify, userIdsWithRole } from './store';
 
 const NAMES_SHOWN = 5;
 
 const listed = (names: string[], total: number) =>
   `${names.slice(0, NAMES_SHOWN).join(', ')}${total > NAMES_SHOWN ? ` and ${total - NAMES_SHOWN} more` : ''}`;
+const lines = (n: number) => `${n} ${n === 1 ? 'line is' : 'lines are'}`;
+// Line count, items and the first few item names, from rows joined to ppe_items as p
+const LOW_TOTALS = `COUNT(*)::int AS total, COUNT(DISTINCT p.name)::int AS items, (ARRAY_AGG(DISTINCT p.name ORDER BY p.name))[1:${NAMES_SHOWN}] AS names`;
 
 /** Main-store lines at or below their minimum level, as the Stock page's low-stock filter counts them. */
 export const lowStockAlert = async () => {
   if (!(await settingValue('notifications', 'lowStockAlerts'))) return 0;
   const [row] = await sequelize.query<{ total: number; items: number; names: string[] | null }>(
-    `SELECT COUNT(*)::int AS total, COUNT(DISTINCT p.name)::int AS items, (ARRAY_AGG(DISTINCT p.name ORDER BY p.name))[1:${NAMES_SHOWN}] AS names
+    `SELECT ${LOW_TOTALS}
      FROM stocks s JOIN ppe_items p ON p.id = s.ppe_item_id
      WHERE ${lowSql('s')}`,
     { type: QueryTypes.SELECT }
@@ -29,7 +34,7 @@ export const lowStockAlert = async () => {
     await userIdsWithRole([ROLES.STORES, ROLES.SHEQ]),
     {
       type: 'stock.low',
-      title: `${row.total} stock ${row.total === 1 ? 'line is' : 'lines are'} at or below minimum`,
+      title: `${lines(row.total)} at or below minimum`,
       body: listed(row.names ?? [], row.items),
       link: '/v2/stock?lowStock=true',
     },
@@ -37,6 +42,44 @@ export const lowStockAlert = async () => {
     'day'
   );
   return row.total;
+};
+
+/**
+ * Department store lines at or below the minimum their department set: one notice per department to
+ * its HOD and department reps, and one to Stores listing every department that is low.
+ */
+export const departmentLowStockAlert = async () => {
+  if (!(await isEnabled('departmentStores')) || !(await settingValue('notifications', 'lowStockAlerts'))) return 0;
+  const rows = await sequelize.query<{ department_id: string; department: string; total: number; items: number; names: string[] }>(
+    `SELECT l.department_id, MIN(d.name) AS department, ${LOW_TOTALS}
+       FROM department_stocks ds
+       JOIN stock_locations l ON l.id = ds.location_id
+       JOIN departments d ON d.id = l.department_id
+       JOIN ppe_items p ON p.id = ds.ppe_item_id
+      WHERE ${storeLowSql('ds')}
+      GROUP BY l.department_id
+      ORDER BY MIN(d.name)`,
+    { type: QueryTypes.SELECT }
+  );
+  if (!rows.length) return 0;
+  const send = async (ids: Promise<string[]>, notice: { title: string; body: string; entityType?: string; entityId?: string }) =>
+    notify(await ids, { type: 'department-stock.low', link: '/v2/department-store?lowStock=true', ...notice }, null, 'day');
+  const total = rows.reduce((n, r) => n + r.total, 0);
+  await Promise.all([
+    ...rows.map((r) =>
+      send(userIdsWithRole([ROLES.HOD, ROLES.DEPARTMENT_REP], { departmentId: r.department_id }), {
+        title: `${lines(r.total)} at or below minimum in the ${r.department} store`,
+        body: listed(r.names, r.items),
+        entityType: 'Department',
+        entityId: r.department_id,
+      })
+    ),
+    send(userIdsWithRole(ROLES.STORES), {
+      title: `${lines(total)} at or below minimum in department stores`,
+      body: listed(rows.map((r) => `${r.department} (${r.total})`), rows.length),
+    }),
+  ]);
+  return total;
 };
 
 /** One digest per section rep: PPE in their section due for renewal within the warning window. */
@@ -96,7 +139,7 @@ export const budgetAlert = async () => {
 
 export const runAlerts = async () => {
   const results: Record<string, number | string> = {};
-  for (const [name, alert] of Object.entries({ lowStock: lowStockAlert, renewals: renewalsAlert, budgets: budgetAlert })) {
+  for (const [name, alert] of Object.entries({ lowStock: lowStockAlert, departmentLowStock: departmentLowStockAlert, renewals: renewalsAlert, budgets: budgetAlert })) {
     // One failing alert does not stop the others
     results[name] = await alert().catch((err: unknown) => {
       logger.error({ err, alert: name }, 'Alert failed');
