@@ -4,7 +4,7 @@ import { models, type Row } from '../../core/db';
 import { importTransaction } from '../../core/import';
 import { parseIssueDate } from '../allocations/import';
 import { GENDERS, type StockImportInput } from './schemas';
-import { genderMatch } from './service';
+import { batchMatch, genderMatch } from './service';
 import { noteMovement } from './ledger';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
@@ -122,8 +122,10 @@ export const importStock = async (input: StockImportInput) => {
         const variant: WhereOptions = { ppeItemId: item.id, size: r.size, color: r.color, ...genderMatch(r.gender), location: r.location };
         const findLine = (where: WhereOptions) =>
           models.Stock.findOne({ where, order: [['createdAt', 'ASC']], transaction: t, lock: t.LOCK.UPDATE });
-        // A batch gets its own line, as receiving does; another line's batch is never overwritten
-        const existing = await findLine(r.batchNumber ? { ...variant, batchNumber: r.batchNumber } : variant);
+        // A batch gets its own line, as receiving does. A stock count without batches may replace a batched line.
+        const existing =
+          (await findLine({ [Op.and]: [variant, batchMatch(r.batchNumber)] })) ??
+          (!r.batchNumber && input.updateExisting ? await findLine(variant) : null);
 
         if (existing) {
           const previous = Number(existing.quantity);

@@ -234,12 +234,17 @@ const assertExpected = (expected: number | undefined, current: number) => {
 export const genderMatch = (gender: string | null): WhereOptions =>
   gender === 'unisex' || gender === null ? { [Op.or]: [{ gender: 'unisex' }, { gender: null }] } : { gender };
 
+/** Lines of one batch; older lines saved a missing batch as an empty string. */
+export const batchMatch = (batchNumber: string | null | undefined): WhereOptions =>
+  batchNumber ? { batchNumber } : { [Op.or]: [{ batchNumber: null }, { batchNumber: '' }] };
+
 const lockStock = (id: string, t: Transaction) =>
   models.Stock.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
 
 /**
- * Receives a stock line. Like v1, an existing line for the same item, size, colour, gender and
- * location is topped up (and its details refreshed) instead of creating a duplicate.
+ * Receives a stock line. An existing line for the same item, size, colour, gender, location and
+ * batch is topped up (and its details refreshed); a new batch gets its own line, so quarantine and
+ * failure analysis can tell batches apart.
  */
 export const createStock = async (input: StockCreateInput) => {
   const result = await inTransaction(async (t) => {
@@ -255,13 +260,12 @@ export const createStock = async (input: StockCreateInput) => {
     const place = { ppeItemId: input.ppeItemId, size: input.size, color: input.color, location: input.location };
     const variant = { ...place, gender: input.gender };
     const match = { ...place, ...genderMatch(input.gender) };
-    // Prefer the line already holding this batch: topping up another line of the same variant
-    // with that batch number would collide with the unique (variant, batch) index.
-    const findLine = (where: WhereOptions) =>
-      models.Stock.findOne({ where, order: [['createdAt', 'ASC']], transaction: t, lock: t.LOCK.UPDATE });
-    const existing =
-      (input.batchNumber ? await findLine({ ...match, batchNumber: input.batchNumber }) : null) ??
-      (await findLine(match));
+    const existing = await models.Stock.findOne({
+      where: { [Op.and]: [match, batchMatch(input.batchNumber)] },
+      order: [['createdAt', 'ASC']],
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
     assertExpected(input.expectedQuantity, existing ? Number(existing.quantity) : 0);
 
     if (!existing) {
@@ -303,7 +307,6 @@ export const createStock = async (input: StockCreateInput) => {
         unitCost: keep(input.unitCost, existing.unitCost),
         // Units already issued keep the supplier they came from
         supplier: existing.supplier || input.supplier || null,
-        batchNumber: keep(input.batchNumber, existing.batchNumber),
         expiryDate: keep(input.expiryDate, existing.expiryDate),
         binLocation: keep(input.binLocation, existing.binLocation),
         stockAccount: keep(input.stockAccount, existing.stockAccount),
