@@ -290,10 +290,19 @@ export const TOOLS: Tool[] = [
   },
 ];
 
+const isAllowed = async (tool: Tool, auth: AuthContext) => (tool.allowed ? tool.allowed(auth) : true);
+
 /** The tools this user may use, in a fixed order so the prompt prefix stays cacheable. */
 export const toolsFor = async (auth: AuthContext) => {
-  const checks = await Promise.all(TOOLS.map((t) => (t.allowed ? t.allowed(auth) : true)));
+  const checks = await Promise.all(TOOLS.map((t) => isAllowed(t, auth)));
   return TOOLS.filter((_, i) => checks[i]);
+};
+
+/** Whether this person may read what the named tool reads; reports built without the model follow the same rules */
+export const canUse = async (auth: AuthContext, name: string) => {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) throw new Error(`Unknown tool ${name}`);
+  return isAllowed(tool, auth);
 };
 
 // Tool results go back to the model; long ones are cut so one lookup cannot fill the context

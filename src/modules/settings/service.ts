@@ -73,6 +73,18 @@ export const settingValue = async (category: string, key: string): Promise<Setti
   return row ? parseStored(def, (row.value as string | null) ?? null) : def.default;
 };
 
+/** Every setting of the given categories in one query, keyed "category.key", defaults filled in */
+export const settingValues = async (categories: string[]) => {
+  const rows = await loadRows(categories);
+  const out: Record<string, SettingValue> = {};
+  for (const category of categories)
+    for (const def of findCategory(category)?.settings ?? []) {
+      const row = rows.get(`${category}.${def.key}`);
+      out[`${category}.${def.key}`] = row ? parseStored(def, (row.value as string | null) ?? null) : def.default;
+    }
+  return out;
+};
+
 export const getCategory = async (key: string) => {
   const category = findCategory(key);
   if (!category) throw notFound('Settings group');

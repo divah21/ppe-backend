@@ -14,7 +14,7 @@ export type Hooks = { step?: (label: string) => void; text?: (delta: string) => 
 /** The person stopped waiting; nothing is answered or saved */
 export class Cancelled extends Error {}
 
-type Run = {
+export type Run = {
   auth: AuthContext;
   kind: 'chat' | 'report';
   tier: Tier;
@@ -24,6 +24,8 @@ type Run = {
   maxTokens: number;
   hooks?: Hooks;
   signal?: AbortSignal;
+  /** False when everything the model needs is already in the messages, e.g. a report's facts */
+  tools?: boolean;
 };
 
 const MAX_TURNS = 8;
@@ -54,7 +56,7 @@ const BUSY = 'Abi is busy or has reached today’s free limit. Try again in a fe
 
 const loop = async (run: Run) => {
   // Paid spend is read once, then tracked here call by call
-  const [budget, tools] = await Promise.all([assertCanAnswer(run.auth.userId), toolsFor(run.auth)]);
+  const [budget, tools] = await Promise.all([assertCanAnswer(run.auth.userId), run.tools === false ? [] : toolsFor(run.auth)]);
   let { spentUsd, siteSpentUsd } = budget;
   const chain = providersFor(run.tier);
   if (!chain.length) throw new AppError('UNAVAILABLE', 'Abi is not set up on this server yet.');

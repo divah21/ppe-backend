@@ -8,7 +8,7 @@ import { openStream } from '../../core/sse';
 import { defineModule } from '../../core/module';
 import { aiSite, aiUser, canUseAi } from './access';
 import { Cancelled, aiConfigured } from './agent';
-import { toDocx, toPdf } from './render';
+import { loadBrand, renderDocx, renderPdf, withChartSvgs } from '../../core/report';
 import { deleteConversation, getConversation, listConversations, ownConversation, renameConversation, sendMessage } from './conversations';
 import { chatBody, conversationListQuery, downloadQuery, messageBody, renameBody, reportBody } from './schemas';
 import { chat, getReport, listReports, startReport } from './service';
@@ -105,17 +105,24 @@ router.post(
   })
 );
 
-router.get('/reports/:id', aiUser, route(async (req, res) => ok(res, await getReport(getAuth(req), parse(uuidParam, req.params).id))));
+router.get(
+  '/reports/:id',
+  aiUser,
+  route(async (req, res) => {
+    const report = await getReport(getAuth(req), parse(uuidParam, req.params).id);
+    // Polled while the report is written, so branding is read only once there is something to draw
+    ok(res, { ...report, doc: report.doc && withChartSvgs(report.doc, (await loadBrand({ logo: false })).accent) });
+  })
+);
 
 router.get(
   '/reports/:id/download',
   aiUser,
   route(async (req, res) => {
-    const report = await getReport(getAuth(req), parse(uuidParam, req.params).id);
-    if (report.status !== 'ready') throw conflict('This report is not ready');
+    const [report, brand] = await Promise.all([getReport(getAuth(req), parse(uuidParam, req.params).id), loadBrand()]);
+    if (report.status !== 'ready' || !report.doc) throw conflict('This report is not ready');
     const { format } = parse(downloadQuery, req.query);
-    const subtitle = `${report.from} to ${report.to} · drafted with AI from system data; check before sharing`;
-    const file = format === 'pdf' ? await toPdf(report.title, subtitle, report.markdown) : await toDocx(report.title, subtitle, report.markdown);
+    const file = format === 'pdf' ? await renderPdf(report.doc, brand) : await renderDocx(report.doc, brand);
     const name = `${report.title.replace(/[^\w -]+/g, '').trim() || 'report'} ${report.to}.${format}`;
     res
       .type(format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')

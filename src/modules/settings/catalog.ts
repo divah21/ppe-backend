@@ -133,6 +133,26 @@ export const CATALOG: readonly SettingCategory[] = [
     ],
   },
   {
+    key: 'branding',
+    label: 'Branding',
+    description: 'How printed and downloaded reports present the organisation. The logo is uploaded separately.',
+    settings: [
+      text('siteName', { label: 'Site name', description: 'Printed under the organisation name, e.g. the mine' }, '', { max: 100 }),
+      text('address', { label: 'Address', description: 'Printed in the report header; one line per part, separated by commas' }, '', { max: 300 }),
+      text(
+        'reportFooter',
+        { label: 'Report footer', description: 'Printed at the foot of every report page' },
+        'Always confirm in the PPE System that this print is the latest version before relying on it.',
+        { max: 300 },
+      ),
+      text('accentColor', { label: 'Report colour', description: 'Hex colour for headings, table headers and charts, e.g. #1F3A5F' }, '#1F3A5F', {
+        required: true,
+        max: 7,
+        pattern: [/^#[0-9A-Fa-f]{6}$/, 'Use a hex colour like #1F3A5F'],
+      }),
+    ],
+  },
+  {
     key: 'notifications',
     label: 'Notifications',
     description: 'Which alerts and summaries are emailed.',

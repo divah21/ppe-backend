@@ -55,6 +55,7 @@ describe('GET /api/v2/settings', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.map((g: { category: string }) => g.category)).toEqual([
       'general',
+      'branding',
       'notifications',
       'security',
       'database',
