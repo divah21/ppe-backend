@@ -4,8 +4,8 @@ import { actsOnSection } from '../../core/scope';
 
 export { employeeReadScope, employeeScope, sectionScope, sectionWithinScope } from '../../core/scope';
 
-/** Roles v1 lets add and edit employees; admin is implied by requireRole. */
-export const EDITOR_ROLES = [ROLES.SECTION_REP, ROLES.DEPARTMENT_REP] as const;
+/** Roles that add, edit and move employees within their scope; admin is implied by requireRole. */
+export const EDITOR_ROLES = [ROLES.SECTION_REP, ROLES.DEPARTMENT_REP, ROLES.HOD] as const;
 
 export const canEdit = (auth: AuthContext) =>
   auth.role === ROLES.ADMIN || (EDITOR_ROLES as readonly Role[]).includes(auth.role);
