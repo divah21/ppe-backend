@@ -625,3 +625,19 @@ export const ensureMoveRequests = () =>
     CREATE UNIQUE INDEX IF NOT EXISTS move_requests_one_pending ON move_requests (employee_id) WHERE status = 'pending';
     CREATE INDEX IF NOT EXISTS move_requests_department_idx ON move_requests (to_department_id, status);
   `);
+
+/*
+ * Branded reports: the logo lives here rather than in settings because settings hold short text.
+ * AI reports keep their finished document so downloads and the web preview match exactly.
+ */
+export const ensureReporting = () =>
+  sequelize.query(`
+    CREATE TABLE IF NOT EXISTS site_assets (
+      key VARCHAR(40) PRIMARY KEY,
+      content_type VARCHAR(40) NOT NULL,
+      data BYTEA NOT NULL,
+      updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE ai_reports ADD COLUMN IF NOT EXISTS doc JSONB;
+  `);

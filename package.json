@@ -28,6 +28,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@resvg/resvg-js": "^2.6.2",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -47,6 +48,7 @@
     "pg-hstore": "^2.3.4",
     "pino": "^9.7.0",
     "sequelize": "^6.37.7",
+    "svg-to-pdfkit": "^0.1.8",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.0",
     "uuid": "^9.0.1",
