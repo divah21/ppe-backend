@@ -187,7 +187,8 @@ const openRouter = (tier: Tier): Provider => ({
         body: JSON.stringify({
           models: freeModels(tier),
           messages: toOpenAi(ask.system, ask.messages),
-          tools: ask.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })),
+          // Some endpoints reject an empty tool list
+          ...(ask.tools.length ? { tools: ask.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
           max_tokens: ask.maxTokens,
           reasoning: { effort: ask.effort, exclude: true },
           ...(ask.onText ? { stream: true } : {}),
@@ -285,7 +286,7 @@ const claude = (tier: Tier): Provider => ({
           model: CLAUDE_MODELS[tier],
           max_tokens: ask.maxTokens,
           system: ask.system,
-          tools: ask.tools as Anthropic.Beta.BetaTool[],
+          ...(ask.tools.length ? { tools: ask.tools as Anthropic.Beta.BetaTool[] } : {}),
           messages: toAnthropic(ask.messages),
           output_config: { effort: ask.effort },
           // Caches the system prompt and tool list, which stay the same from call to call

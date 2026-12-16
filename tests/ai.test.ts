@@ -40,6 +40,15 @@ const saved = {
 const URL = '/api/v2/ai';
 const REPORT = '# Failure investigation\n\nGloves fail early.\n\n## Figures\n\n| Item | Early |\n|---|---|\n| Gloves | **3** |\n\n- Quarantine batch B-1\n1. Claim from supplier';
 const ANSWER = 'You have **12** pairs of gloves in stock.';
+const NARRATIVE = {
+  summary: 'Failures stayed **low** this period.\n\nKeep watching gloves.',
+  analysis: { 'failures.item': 'Gloves lead the failures.' },
+  observations: ['**Few failures**: the period was quiet.'],
+  actions: [{ issue: 'Glove failures', recommendation: 'Check the glove batch', owner: 'SHEQ', due: '15 Jan 2027', priority: 'medium' }],
+  focus: ['Review gloves.'],
+};
+// The next narrative reply is prose instead of JSON, as weaker models sometimes send
+let proseOnce = false;
 const BUDGET_KEYS = ['aiUserMonthlyBudget', 'aiSiteMonthlyBudget'];
 
 const freeReply = (body: Record<string, any>) => {
@@ -47,6 +56,11 @@ const freeReply = (body: Record<string, any>) => {
   const report = String(body.messages[0].content).includes('management report');
   const model = body.models[0];
   const usage = { prompt_tokens: 1000, completion_tokens: 200 };
+  if (String(body.messages[1]?.content).includes('FACTS:')) {
+    const content = proseOnce ? 'Here is the commentary you asked for.' : `\`\`\`json\n${JSON.stringify(NARRATIVE)}\n\`\`\``;
+    proseOnce = false;
+    return { model, usage, choices: [{ finish_reason: 'stop', message: { content } }] };
+  }
   if (last.role !== 'tool') {
     const args = badArgs ? '{oops' : JSON.stringify({ q: search });
     badArgs = false;
@@ -352,14 +366,25 @@ describe('Abi, the PPE assistant', () => {
     expect(searchKnowledge('zzzz')).toEqual([]);
   });
 
-  it('writes a report with the large free models and downloads it as Word or PDF', async () => {
+  it('builds a report from system figures, has Abi write only the commentary, and downloads it as Word or PDF', async () => {
     calls.length = 0;
+    proseOnce = true;
     const res = await write(w.agents.stores, 'post', `${URL}/reports`).send({ template: 'failures', from: '2026-01-01', to: '2026-12-31' });
     expect(res.status, JSON.stringify(res.body)).toBe(202);
-    expect(res.body.data).toMatchObject({ title: 'Failure investigation report', status: 'writing' });
+    expect(res.body.data).toMatchObject({ title: 'PPE Failure Investigation Report', status: 'writing' });
     const done = await settled(res.body.data.id);
-    expect(done, JSON.stringify(done)).toMatchObject({ status: 'ready', markdown: REPORT });
+    expect(done, JSON.stringify(done)).toMatchObject({ status: 'ready', title: 'PPE Failure Investigation Report' });
+    // Prose came back first, so it asked once more for the JSON; the commentary never sees a tool
+    expect(free()).toHaveLength(2);
     expect(free()[0]!.body.models[0]).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
+    expect(free().every((c) => c.body.tools === undefined)).toBe(true);
+    const titles = done.doc.sections.map((s: { title: string }) => s.title);
+    expect(titles[0]).toBe('Summary');
+    expect(titles.slice(-3)).toEqual(['Observations', 'Recommended actions', 'Focus for the next period']);
+    expect(done.doc.meta.map((m: { label: string }) => m.label)).toEqual(['Prepared for', 'Generated', 'Covers', 'Currency']);
+    expect(done.doc.notice).toMatch(/drafted with AI/);
+    expect(done.markdown).toContain('Failures stayed **low** this period.');
+    expect(done.markdown).toContain('Check the glove batch');
 
     const id = res.body.data.id;
     expect((await w.agents.stores.get(`${URL}/reports`)).body.data.map((r: { id: string }) => r.id)).toContain(id);
@@ -371,6 +396,34 @@ describe('Abi, the PPE assistant', () => {
     const pdf = await w.agents.stores.get(`${URL}/reports/${id}/download`).query({ format: 'pdf' }).buffer(true);
     expect(pdf.status).toBe(200);
     expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect(pdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('still sends the figures when Abi is too busy to write the commentary', async () => {
+    calls.length = 0;
+    freeBusy = 1;
+    const res = await write(w.agents.stores, 'post', `${URL}/reports`).send({ template: 'spend', from: '2026-01-01', to: '2026-12-31' });
+    const done = await settled(res.body.data.id);
+    expect(done, JSON.stringify(done)).toMatchObject({ status: 'ready', title: 'PPE Spend Report' });
+    expect(done.doc.notice).toMatch(/could not be written/);
+    expect(done.doc.sections.map((s: { title: string }) => s.title)).not.toContain('Observations');
+    expect(claude()).toHaveLength(0);
+  });
+
+  it('only builds a report for roles that can see its records', async () => {
+    const res = await write(w.agents.stores, 'post', `${URL}/reports`).send({ template: 'anomalies', from: '2026-01-01', to: '2026-12-31' });
+    expect(res.status).toBe(403);
+  });
+
+  it('turns a custom report the agent wrote into report sections', async () => {
+    const res = await write(w.agents.stores, 'post', `${URL}/reports`).send({ template: 'custom', from: '2026-01-01', to: '2026-12-31', brief: 'Early glove failures by batch' });
+    const done = await settled(res.body.data.id);
+    expect(done, JSON.stringify(done)).toMatchObject({ status: 'ready', title: 'Failure investigation' });
+    const [first, figures] = done.doc.sections;
+    expect(first).toMatchObject({ title: 'Overview', blocks: [{ kind: 'paragraph', text: 'Gloves fail early.' }] });
+    expect(figures.title).toBe('Figures');
+    expect(figures.blocks.map((b: { kind: string }) => b.kind)).toEqual(['table', 'bullets', 'bullets']);
+    expect(figures.blocks[0]).toMatchObject({ columns: [{ header: 'Item' }, { header: 'Early', align: 'right' }], rows: [['Gloves', '**3**']] });
   });
 
   it('marks a report that ran out of room as failed instead of saving half of it', async () => {
