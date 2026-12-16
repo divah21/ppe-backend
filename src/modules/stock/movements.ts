@@ -30,7 +30,7 @@ type MovementRow = {
 const SELECT = `
   SELECT COUNT(*) OVER () AS total, m.id, m.type, m.created_at, m.quantity, m.balance, m.unit_cost, m.reason, m.stock_id, s.id IS NOT NULL AS main_line, m.size, m.request_id,
          COALESCE(s.location, loc.name) AS location_name, p.id AS item_id, p.name AS item_name, p.item_code, u.username AS who,
-         COALESCE(NULLIF(concat_ws(' ', e."firstName", e."lastName", '(' || e."worksNumber" || ')'), ''), r.visitor_name) AS person
+         COALESCE(NULLIF(concat_ws(' ', e."firstName", e."lastName", '(' || e."worksNumber" || ')'), ''), r.visitor_name, v.name || ' (visitor)') AS person
   FROM stock_movements m
   LEFT JOIN stock_locations loc ON loc.id = m.location_id
   LEFT JOIN stocks s ON s.id = m.stock_id
@@ -38,7 +38,8 @@ const SELECT = `
   LEFT JOIN users u ON u.id = m.user_id
   LEFT JOIN allocations a ON a.id = m.allocation_id
   LEFT JOIN requests r ON r.id = COALESCE(m.request_id, a.request_id)
-  LEFT JOIN employees e ON e.id = COALESCE(a.employee_id, r.employee_id)`;
+  LEFT JOIN employees e ON e.id = COALESCE(a.employee_id, r.employee_id)
+  LEFT JOIN visitors v ON v.id = a.visitor_id`;
 
 const toMovement = (r: MovementRow) => ({
   id: String(r.id),
