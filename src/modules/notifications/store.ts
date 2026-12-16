@@ -19,15 +19,21 @@ export const inApp = (fn: () => Promise<unknown>) => {
   })().catch((err) => logger.error({ err }, 'In-app notification failed'));
 };
 
-/** Writes one notice per person, skipping whoever caused it. Never throws: a notice is not worth failing the action. */
-export const notify = async (userIds: Array<string | null | undefined>, notice: Notice, except?: string | null) => {
+/**
+ * Writes one notice per person, skipping whoever caused it. With once, skips people who already had
+ * a notice of this type about the same thing since the start of the day or month, so digests and
+ * threshold warnings arrive once however often they run. Never throws: a notice is not worth failing the action.
+ */
+export const notify = async (userIds: Array<string | null | undefined>, notice: Notice, except?: string | null, once?: 'day' | 'month') => {
   const ids = [...new Set(userIds.filter((id): id is string => !!id && id !== except))];
   if (ids.length === 0) return;
   try {
     if (!(await isEnabled('inAppNotifications'))) return;
     await sequelize.query(
       `INSERT INTO notifications (user_id, type, title, body, link, entity_type, entity_id)
-       SELECT u, :type, :title, :body, :link, :entityType, CAST(:entityId AS uuid) FROM unnest(CAST(ARRAY[:ids] AS uuid[])) AS u`,
+       SELECT u, :type, :title, :body, :link, :entityType, CAST(:entityId AS uuid) FROM unnest(CAST(ARRAY[:ids] AS uuid[])) AS u
+       ${once ? `WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = u AND n.type = :type
+         AND n.entity_id IS NOT DISTINCT FROM CAST(:entityId AS uuid) AND n.created_at >= date_trunc(:once, NOW()))` : ''}`,
       {
         replacements: {
           ids,
@@ -37,6 +43,7 @@ export const notify = async (userIds: Array<string | null | undefined>, notice: 
           link: notice.link ?? null,
           entityType: notice.entityType ?? null,
           entityId: notice.entityId ?? null,
+          once: once ?? null,
         },
       },
     );

@@ -3,7 +3,8 @@ import type { AuthContext } from '../../core/auth';
 import { AppError } from '../../core/errors';
 import { logger } from '../../core/logger';
 import { runTool, toolsFor } from './tools';
-import { assertWithinBudget, costOf, recordUsage } from './usage';
+import { inApp } from '../notifications/store';
+import { assertWithinBudget, costOf, recordUsage, WARN_AT, warnNearBudget } from './usage';
 
 /** The key lives only in the server environment; it is never stored, logged or sent to the browser. */
 export const aiConfigured = () => !!process.env.ANTHROPIC_API_KEY;
@@ -90,7 +91,9 @@ const loop = async (anthropic: Anthropic, run: Run) => {
     const model = response.model ?? run.model;
     await recordUsage(run.auth.userId, run.kind, model, response.usage);
     const cost = costOf(model, response.usage);
+    const crossing = spentUsd < WARN_AT * budget.budgetUsd && spentUsd + cost >= WARN_AT * budget.budgetUsd;
     spentUsd += cost;
+    if (crossing) inApp(() => warnNearBudget(run.auth.userId, spentUsd, budget.budgetUsd));
     siteSpentUsd += cost;
 
     if (response.stop_reason === 'refusal') return end('I can’t help with that request.', false);

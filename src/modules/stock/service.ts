@@ -18,7 +18,7 @@ const MIN = col('minLevel');
 const PRICE = col('unitPriceUSD');
 
 // v1 rule: a line is low when its quantity is at or below its minimum level
-const lowSql = (t: string) => `${t}."${QTY}" <= COALESCE(${t}."${MIN}", 0)`;
+export const lowSql = (t: string) => `${t}."${QTY}" <= COALESCE(${t}."${MIN}", 0)`;
 const valueSql = (t: string) => `${t}."${QTY}" * COALESCE(${t}."${PRICE}", 0)`;
 const LOW_STOCK = literal(lowSql('"Stock"'));
 const VALUE = literal(valueSql('"Stock"'));

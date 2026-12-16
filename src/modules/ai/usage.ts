@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { notify } from '../notifications/store';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../core/db';
 import { AppError } from '../../core/errors';
@@ -60,6 +61,22 @@ export const budgetStatus = async (userId: string) => {
     siteBudgetUsd: Number(siteBudget),
   };
 };
+
+export const WARN_AT = 0.8;
+
+/** Tells the person, once a month, that they have passed 80% of their AI budget. */
+export const warnNearBudget = (userId: string, spentUsd: number, budgetUsd: number) =>
+  notify(
+    [userId],
+    {
+      type: 'ai.budget',
+      title: `You have used ${Math.min(100, Math.round((spentUsd / budgetUsd) * 100))}% of this month's AI budget`,
+      body: 'It resets on the 1st, or an admin can raise it.',
+      link: '/v2/assistant',
+    },
+    null,
+    'month'
+  );
 
 export const assertWithinBudget = async (userId: string) => {
   const b = await budgetStatus(userId);
