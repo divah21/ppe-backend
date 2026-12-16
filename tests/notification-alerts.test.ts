@@ -103,6 +103,29 @@ describe('exit with PPE not returned', () => {
       'HR import: 1 leaver left with 1 PPE item not returned'
     );
   });
+
+  it('sends each receiving department one notice for the people the HR import moved into it', async () => {
+    const to = await fx.org();
+    const receivingHod = await fx.user('hod', { departmentId: to.department.id });
+    const movers = [await fx.employee(w.org.section.id), await fx.employee(w.org.section.id)];
+    const res = await write(w.adminAgent, 'post', '/api/v2/employees/import').send({
+      dryRun: false,
+      rows: movers.map((e) => ({ worksNumber: e.worksNumber, firstName: e.firstName, lastName: e.lastName, section: to.section.name })),
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    try {
+      await eventually(receivingHod.id, 'employee.transferred');
+      const [notice] = await sequelize.query<{ title: string; body: string }>(
+        `SELECT title, body FROM notifications WHERE user_id = :id AND type = 'employee.transferred'`,
+        { replacements: { id: receivingHod.id }, type: QueryTypes.SELECT }
+      );
+      expect(notice!.title).toBe(`HR import: 2 people moved into ${to.department.name}`);
+      expect(notice!.body).toContain(movers[0]!.worksNumber as string);
+      expect(await noticesOf(w.users.hod.id, 'employee.transferred')).toEqual([]);
+    } finally {
+      await sequelize.query(`DELETE FROM notifications WHERE user_id = :id`, { replacements: { id: receivingHod.id } });
+    }
+  });
 });
 
 describe('daily alerts', () => {
