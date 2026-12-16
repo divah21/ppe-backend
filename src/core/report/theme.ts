@@ -7,6 +7,11 @@ export const BODY = '#1e293b';
 export const MUTED = '#64748b';
 export const LINE = '#e2e8f0';
 export const ZEBRA = '#f8fafc';
+export const GOLD = '#d4a017';
+export const COVER_EYEBROW = 'PPE MANAGEMENT REPORT';
+/** Text and rules on a panel in the brand colour */
+export const ON_ACCENT_MUTED = '#cbd5e1';
+export const ON_ACCENT_LINE = '#5b6f8a';
 export const TONES: Record<Tone, { bar: string; fill: string; text: string }> = {
   neutral: { bar: '#94a3b8', fill: '#f1f5f9', text: BODY },
   good: { bar: '#15803d', fill: '#f0fdf4', text: '#14532d' },
@@ -46,10 +51,10 @@ export const actionTable = (rows: ActionRow[]): TableBlock => {
   const withPriority = rows.some((r) => r.priority);
   const columns: TableColumn[] = [
     { header: '#', width: 0.35, align: 'center' },
-    { header: 'Issue', width: 2.2 },
-    { header: 'Recommendation', width: 2.6 },
-    { header: 'By whom', width: 1.1 },
-    { header: 'By when', width: 0.9 },
+    { header: 'Issue', width: 2.1 },
+    { header: 'Recommendation', width: 2.5 },
+    { header: 'By whom', width: 1.25 },
+    { header: 'By when', width: 1 },
     ...(withPriority ? [{ header: 'Priority', width: 0.8 }] : []),
     { header: 'Status', width: 0.85 },
   ];
