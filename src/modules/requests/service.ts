@@ -70,7 +70,7 @@ const stageSince = (r: Row): Date | null => {
 const personName = (e: Row | null | undefined) => (e ? `${e.firstName} ${e.lastName}`.trim() : null);
 const ref = (row: Row | null | undefined) => (row ? { id: row.id as string, name: row.name as string } : null);
 
-const employeeInclude = (extra: object[] = []) => ({
+export const employeeInclude = (extra: object[] = []) => ({
   model: models.Employee,
   as: 'targetEmployee',
   required: false,
@@ -97,7 +97,7 @@ const ESTIMATED_COST_SQL = `(
     ON p.ppe_item_id = ri.ppe_item_id
   WHERE ri.request_id = "Request"."id")`;
 const ESTIMATED_COST = Sequelize.literal(ESTIMATED_COST_SQL);
-const SUMMARY_ATTRIBUTES = {
+export const SUMMARY_ATTRIBUTES = {
   include: [
     [ITEM_COUNT, 'itemCount'],
     [ITEM_QUANTITY, 'totalQuantity'],
@@ -147,7 +147,7 @@ const prefixTerm = (q: string) => `${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 const containsTerm = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 /** Scope plus every filter except the view, so counts and the list agree. */
-const baseWhere = (auth: AuthContext, q: RequestCountsQuery): WhereOptions[] => {
+export const baseWhere = (auth: AuthContext, q: Omit<RequestCountsQuery, 'view'>): WhereOptions[] => {
   const where: WhereOptions[] = [requestScope(auth)];
   if (q.status) where.push({ status: q.status });
   if (q.type) where.push({ requestType: q.type });
@@ -175,7 +175,7 @@ const baseWhere = (auth: AuthContext, q: RequestCountsQuery): WhereOptions[] => 
 };
 
 /** Requests waiting on the caller never include their own, which someone else must act on. */
-const notOwnSql = (auth: AuthContext) =>
+export const notOwnSql = (auth: AuthContext) =>
   auth.employeeId ? ` AND "Request"."employee_id" IS DISTINCT FROM ${sequelize.escape(auth.employeeId)}` : '';
 
 const withView = (auth: AuthContext, where: WhereOptions[], view: View): WhereOptions => {

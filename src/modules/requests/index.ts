@@ -4,7 +4,8 @@ import { ROLES, authenticate, getAuth, requireRole } from '../../core/auth';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
 import { employeeEligibility, requestCatalogue, searchEmployees } from './eligibility';
-import { fulfilRequest, stockOptions, substituteOptions } from './fulfil';
+import { fulfilRequest, setBackOrders, stockOptions, substituteOptions } from './fulfil';
+import { fulfilmentQueue } from './queue';
 import { notifyIssued, notifyNextApprovers, notifyRejected } from './notify';
 import {
   approveBody,
@@ -12,7 +13,9 @@ import {
   createRequestBody,
   employeeIdParam,
   employeeSearchQuery,
+  backOrderBody,
   fulfilBody,
+  queueQuery,
   rejectBody,
   requestCountsQuery,
   requestListQuery,
@@ -38,6 +41,16 @@ router.get(
     const q = parse(requestListQuery, req.query);
     const { rows, count } = await listRequests(getAuth(req), q);
     return paged(res, rows, count, q);
+  })
+);
+
+router.get(
+  '/fulfilment-queue',
+  requireRole(ROLES.STORES),
+  route(async (req, res) => {
+    const q = parse(queueQuery, req.query);
+    const { rows, count, counts, capped } = await fulfilmentQueue(getAuth(req), q);
+    paged(res, rows, count, q, { counts, capped });
   })
 );
 
@@ -152,6 +165,18 @@ router.post(
     const result = await fulfilRequest(auth, id, parse(fulfilBody, req.body));
     await audit(req, 'REQUEST_FULFILLED', 'Request', id, { from: result.from, to: result.to, issued: result.issued });
     notifyIssued(id, result.issued, result.outstanding);
+    return ok(res, await getRequest(auth, id));
+  })
+);
+
+router.post(
+  '/:id/back-order',
+  requireRole(ROLES.STORES),
+  route(async (req, res) => {
+    const auth = getAuth(req);
+    const { id } = parse(uuidParam, req.params);
+    const result = await setBackOrders(auth, id, parse(backOrderBody, req.body));
+    await audit(req, 'REQUEST_BACK_ORDER', 'Request', id, { changed: result.changed });
     return ok(res, await getRequest(auth, id));
   })
 );

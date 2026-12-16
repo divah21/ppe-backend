@@ -309,3 +309,34 @@ export const ensureFailureLink = () =>
         AND a.employee_id = f.employee_id
         AND lower(substring(a.notes FROM 'Failure Report #([0-9a-fA-F]{8})')) = lower(left(f.id::text, 8));`
   );
+
+/*
+ * Flexible issue: alternatives Stores may offer for an item, what was asked for when something
+ * else was issued (and why), and lines Stores marked as back-ordered.
+ */
+export const ensureFlexibleIssue = async () => {
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS ppe_item_alternatives (
+      id UUID PRIMARY KEY,
+      ppe_item_id UUID NOT NULL REFERENCES ppe_items(id) ON DELETE CASCADE,
+      alternative_item_id UUID NOT NULL REFERENCES ppe_items(id) ON DELETE CASCADE,
+      note VARCHAR(200),
+      priority INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (ppe_item_id, alternative_item_id)
+    );
+  `);
+  await addColumnOnce(
+    'allocations',
+    'substitution_reason',
+    `ALTER TABLE allocations
+       ADD COLUMN substitution_reason VARCHAR(30),
+       ADD COLUMN requested_ppe_item_id UUID,
+       ADD COLUMN requested_size VARCHAR(50);`
+  );
+  await addColumnOnce(
+    'request_items',
+    'back_ordered',
+    `ALTER TABLE request_items ADD COLUMN back_ordered BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN back_order_note VARCHAR(500);`
+  );
+};

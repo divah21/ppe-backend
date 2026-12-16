@@ -23,6 +23,18 @@ const RequestItem = sequelize.define('RequestItem', {
     type: DataTypes.TEXT,
     allowNull: true
   },
+  // Stores marked the outstanding quantity as waiting for stock
+  backOrdered: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'back_ordered'
+  },
+  backOrderNote: {
+    type: DataTypes.STRING(500),
+    allowNull: true,
+    field: 'back_order_note'
+  },
   approvedQuantity: {
     type: DataTypes.INTEGER,
     allowNull: true

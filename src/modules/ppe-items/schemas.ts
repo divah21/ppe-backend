@@ -103,3 +103,15 @@ export const ppeItemImportBody = z.object({
 });
 export type PpeItemImportInput = z.infer<typeof ppeItemImportBody>;
 export type ReplacementFrequencyInput = z.infer<typeof replacementFrequencyBody>;
+
+export const alternativesBody = z.object({
+  items: z
+    .array(
+      z.object({
+        ppeItemId: z.string().uuid('Choose a PPE item'),
+        note: z.string().trim().max(200).optional().nullable().transform((v) => v || null),
+      })
+    )
+    .max(20, 'List at most 20 alternatives'),
+});
+export type AlternativesInput = z.infer<typeof alternativesBody>;

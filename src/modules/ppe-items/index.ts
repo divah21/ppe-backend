@@ -3,9 +3,10 @@ import { audit, skipAudit } from '../../core/audit';
 import { authenticate, getAuth, requireRole } from '../../core/auth';
 import { ok, paged, parse, route, uuidParam } from '../../core/http';
 import { defineModule } from '../../core/module';
-import { CATALOGUE_EDITORS } from './policy';
+import { getAlternatives, setAlternatives } from './alternatives';
+import { ALTERNATIVE_EDITORS, CATALOGUE_EDITORS } from './policy';
 import { importPpeItems } from './import';
-import { ppeItemBody, ppeItemImportBody, ppeItemListQuery, ppeItemOptionsQuery, replacementFrequencyBody } from './schemas';
+import { alternativesBody, ppeItemBody, ppeItemImportBody, ppeItemListQuery, ppeItemOptionsQuery, replacementFrequencyBody } from './schemas';
 import {
   catalogueSummary,
   createPpeItem,
@@ -54,6 +55,22 @@ router.get(
 router.get(
   '/:id/sizes',
   route(async (req, res) => ok(res, await ppeItemSizes(getAuth(req), parse(uuidParam, req.params).id)))
+);
+
+router.get(
+  '/:id/alternatives',
+  route(async (req, res) => ok(res, await getAlternatives(getAuth(req), parse(uuidParam, req.params).id)))
+);
+
+router.put(
+  '/:id/alternatives',
+  requireRole(...ALTERNATIVE_EDITORS),
+  route(async (req, res) => {
+    const id = parse(uuidParam, req.params).id;
+    const data = await setAlternatives(getAuth(req), id, parse(alternativesBody, req.body));
+    await audit(req, 'UPDATE', 'PPEItem', id, { alternatives: data.map((a) => a.name) });
+    ok(res, data);
+  })
 );
 
 router.post(

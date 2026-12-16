@@ -74,6 +74,9 @@ export const rejectBody = z.object({
 
 export const cancelBody = z.object({ reason: optionalText(1000) });
 
+export const SUBSTITUTION_REASONS = ['size-unavailable', 'item-unavailable', 'employee-preference', 'other'] as const;
+export type SubstitutionReason = (typeof SUBSTITUTION_REASONS)[number];
+
 export const fulfilBody = z.object({
   items: z
     .array(
@@ -83,8 +86,8 @@ export const fulfilBody = z.object({
         quantity: z.coerce.number().int('Enter a whole number').min(1, 'Enter at least 1').max(1000),
         /** What the client saw already issued on the item; a mismatch means someone issued meanwhile */
         issued: z.number().int().min(0).optional(),
-        /** Issue a different PPE item in place of the one requested */
-        substitute: z.boolean().optional(),
+        /** Why another item or size was issued than the one requested */
+        substitutionReason: z.enum(SUBSTITUTION_REASONS).optional(),
       })
     )
     .min(1, 'Issue at least one item')
@@ -92,6 +95,23 @@ export const fulfilBody = z.object({
   note: optionalText(1000),
 });
 export type FulfilInput = z.infer<typeof fulfilBody>;
+
+export const backOrderBody = z.object({
+  items: z
+    .array(z.object({ requestItemId: z.string().uuid(), backOrdered: z.boolean(), note: optionalText(500) }))
+    .min(1)
+    .max(100),
+});
+export type BackOrderInput = z.infer<typeof backOrderBody>;
+
+export const queueQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  q: z.string().trim().max(100).optional(),
+  /** ready: stock covers every owed line; partial: some; short: none; back-ordered: Stores marked it waiting */
+  availability: z.enum(['ready', 'partial', 'short', 'back-ordered']).optional(),
+});
+export type QueueQuery = z.infer<typeof queueQuery>;
 
 export const substituteQuery = z.object({ q: z.string().trim().min(2, 'Type at least 2 letters').max(100) });
 

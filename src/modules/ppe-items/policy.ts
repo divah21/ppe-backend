@@ -3,6 +3,9 @@ import { ROLES, type AuthContext, type Role } from '../../core/auth';
 /** Roles that maintain the catalogue (v1: admin and stores). */
 export const CATALOGUE_EDITORS: Role[] = [ROLES.STORES];
 
+/** Who decides which items may stand in for another (plus admin). */
+export const ALTERNATIVE_EDITORS: Role[] = [ROLES.STORES, ROLES.SHEQ];
+
 const SEES_RETIRED = new Set<string>([ROLES.ADMIN, ROLES.STORES, ROLES.SHEQ]);
 
 /** Everyone else only sees active items and scales; retired ones are a 404 to them. */

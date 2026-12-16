@@ -20,6 +20,9 @@ export const movementListQuery = listQuery(['at'], {
 });
 export type MovementListQuery = z.infer<typeof movementListQuery>;
 
+export const substitutionQuery = z.object({ from: isoDate.optional(), to: isoDate.optional() });
+export type SubstitutionQuery = z.infer<typeof substitutionQuery>;
+
 const optionalText = (max: number) =>
   z
     .string()
