@@ -90,6 +90,26 @@ describe('plain email layout', () => {
     expect(text).toContain('Temporary password | Pa<ss>&w0rd');
   });
 
+  it('sends a set-password link with its expiry and a contact, escaping what it is given', async () => {
+    const url = `${mail.FRONTEND_URL}/v2/set-password#token=abc`;
+    const { html, text, subject } = await captured(() =>
+      mail.sendPasswordLinkEmail('invite', {
+        to: 'ann@example.test',
+        name: '<b>Ann</b>',
+        username: 'alee',
+        url,
+        expiresAt: new Date('2026-12-07T10:00:00Z'),
+        contact: 'Rudo Makoni (admin@example.test)',
+      })
+    );
+    expect(subject).toBe('Set up your PPE System account');
+    expect(html).toContain('&lt;b&gt;Ann&lt;/b&gt;');
+    expect(text).toContain(`Set your password (${url})`);
+    expect(text).toContain('Username | alee');
+    expect(text).toMatch(/Link expires \| .*2026/);
+    expect(text).toContain('contact Rudo Makoni (admin@example.test)');
+  });
+
   it('decodes escaped values in the text part without reintroducing markup', () => {
     expect(mail.htmlToText('<p>O&#39;Neil &amp; Co &lt;b&gt;</p><p>Next</p>')).toBe("O'Neil & Co <b>\nNext");
   });

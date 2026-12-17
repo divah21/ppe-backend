@@ -13,6 +13,7 @@ import { ensureFailureContext } from './modules/failures/context';
 import { failInterruptedReports } from './modules/ai/service';
 import { ensureEmployeeLifecycle, ensureEnumLabels, ensureFailureLink, ensureDepartmentStores, ensureFlexibleIssue, ensureVisitors, ensureNotifications, ensureEmailMutes, ensureFailureAnalysis, ensureAnomalies, ensureAi, ensureReporting, ensureMcpTokens, ensureStockLedger, ensureTransferSchema, ensureMoveRequests } from './core/schema';
 import type { V2Module } from './core/module';
+import { ensurePasswordTokenTable, purgeStalePasswordTokens } from './core/password-tokens';
 import { ensureSessionTable, purgeStaleSessions } from './core/sessions';
 import { ensureMfaTables } from './modules/auth/mfa';
 import { skipOwnStagesBackfill } from './modules/requests/service';
@@ -81,10 +82,12 @@ export const prepareV2 = async () => {
   await ensureMcpTokens();
   // The v1 sign-in reads these too
   await ensureMfaTables();
+  await ensurePasswordTokenTable();
   if (configError) return;
   await ensureSessionTable();
   await ensureIndexes(sequelize);
   await purgeStaleSessions();
+  await purgeStalePasswordTokens();
 };
 
 /** Periodic upkeep for the long-running server (the API is a single PM2 fork). */
@@ -96,7 +99,8 @@ export const startV2Maintenance = () => {
     (err) => logger.error({ err }, 'own-request backfill failed')
   );
   setInterval(
-    () => purgeStaleSessions().catch((err) => logger.error({ err }, 'auth session purge failed')),
+    () =>
+      Promise.all([purgeStaleSessions(), purgeStalePasswordTokens()]).catch((err) => logger.error({ err }, 'auth purge failed')),
     6 * 60 * 60 * 1000
   ).unref();
   scheduleAnomalyRules();

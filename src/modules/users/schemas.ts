@@ -45,6 +45,10 @@ export const updateUserBody = z.object({
   aiEnabled: z.boolean().optional(),
 });
 
+export const resetPasswordBody = z.object({
+  method: z.enum(['link', 'temporary']).default('link'),
+});
+
 export type CreateUserInput = z.infer<typeof createUserBody>;
 export type UpdateUserInput = z.infer<typeof updateUserBody>;
 export type UserListQuery = z.infer<typeof userListQuery>;
