@@ -66,11 +66,14 @@ router.post(
     if (!link.success) throw invalidLink();
     const { newPassword } = z.object({ newPassword: newPasswordField }).parse(req.body);
 
+    const owner = await findPasswordToken(link.data);
+    if (!owner) throw invalidLink();
     const result = await inTransaction(async (t) => {
-      const used = await consumePasswordToken(link.data, t);
-      if (!used) throw invalidLink();
-      const user = await models.User.findByPk(used.user_id, { transaction: t, lock: t.LOCK.UPDATE });
+      // The user row is locked before the token, the same order as sending a link, so the two cannot deadlock
+      const user = await models.User.findByPk(owner.user_id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!user?.isActive) throw invalidLink();
+      const used = await consumePasswordToken(link.data, t);
+      if (!used || used.user_id !== user.id) throw invalidLink();
       await user.update({ passwordHash: newPassword, mustChangePassword: false }, { transaction: t });
       await revokePasswordTokens(user.id, t);
       return { userId: user.id as string, username: user.username as string, purpose: used.purpose };

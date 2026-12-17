@@ -3,7 +3,7 @@ import type { AuthContext } from '../../core/auth';
 import { inTransaction, models } from '../../core/db';
 import { conflict, notFound } from '../../core/errors';
 import { logger } from '../../core/logger';
-import { INVITE_TTL_HOURS, issuePasswordToken, revokePasswordTokens, type TokenPurpose } from '../../core/password-tokens';
+import { INVITE_TTL_HOURS, findPasswordToken, issuePasswordToken, revokePasswordTokens, type TokenPurpose } from '../../core/password-tokens';
 import { getCategory } from '../settings/service';
 
 /* eslint-disable-next-line @typescript-eslint/no-require-imports */
@@ -108,7 +108,13 @@ export const deliverAccess = async (
     if (!fallback) throw conflict('The email could not be sent. Try again later.');
     return setTemporary(user.id, 'sendFailed');
   }
-  // Only once the link is on its way does any old or temporary password stop working
-  await user.update({ passwordHash: unusablePassword(), mustChangePassword: true });
+  // Only once the link is on its way does any old or temporary password stop working. If the link
+  // was used or replaced meanwhile, the password set since then must be kept.
+  await inTransaction(async (t) => {
+    const row = await models.User.findByPk(user.id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (row && (await findPasswordToken(token, t))) {
+      await row.update({ passwordHash: unusablePassword(), mustChangePassword: true }, { transaction: t });
+    }
+  });
   return { method: 'link', purpose, email, expiresAt };
 };

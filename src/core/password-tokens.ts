@@ -66,10 +66,11 @@ interface LiveToken {
 const LIVE = `token_hash = :hash AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`;
 
 /** The usable token's owner and purpose, or null when it is unknown, used, cancelled or expired. */
-export const findPasswordToken = async (token: string) => {
+export const findPasswordToken = async (token: string, transaction?: Transaction) => {
   const [row] = await sequelize.query<LiveToken>(`SELECT user_id, purpose, expires_at FROM password_tokens WHERE ${LIVE}`, {
     replacements: { hash: hash(token) },
     type: QueryTypes.SELECT,
+    transaction,
   });
   return row ?? null;
 };

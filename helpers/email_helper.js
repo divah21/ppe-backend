@@ -373,15 +373,13 @@ const sendPasswordLinkEmail = async (purpose, { to, name, username, url, expires
     ${paragraph(`Hello ${escapeHtml(name)},`)}
     ${paragraph(invite
       ? `An account has been created for you on the ${SYSTEM_NAME}. Choose a password to start using it.`
-      : `We received a request to reset the password for your ${SYSTEM_NAME} account.`)}
+      : `An administrator has reset the password for your ${SYSTEM_NAME} account. Your old password no longer works. Choose a new one to sign in again.`)}
     ${createInfoBox(null, [
       { label: 'Username', value: escapeHtml(username) },
       { label: 'Link expires', value: formatExpiry(expiresAt) },
     ])}
     ${createActionButton(url, invite ? 'Set your password' : 'Choose a new password')}
-    ${paragraph(`The link works once. ${invite
-      ? 'If it expires, ask your administrator to send a new one.'
-      : 'If you did not ask for this, ignore this email: your password will not change.'}`)}
+    ${paragraph('The link works once. If it expires, ask your administrator to send a new one.')}
     ${paragraph(help)}
   `;
 

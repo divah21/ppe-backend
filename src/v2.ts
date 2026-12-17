@@ -82,9 +82,9 @@ export const prepareV2 = async () => {
   await ensureMcpTokens();
   // The v1 sign-in reads these too
   await ensureMfaTables();
+  await ensurePasswordTokenTable();
   if (configError) return;
   await ensureSessionTable();
-  await ensurePasswordTokenTable();
   await ensureIndexes(sequelize);
   await purgeStaleSessions();
   await purgeStalePasswordTokens();

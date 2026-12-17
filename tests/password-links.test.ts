@@ -268,6 +268,24 @@ describe('review fixes', () => {
     expect(res.status).toBe(200);
     expect((await post('/inspect', { token })).status).toBe(400);
   });
+
+  it('keeps a password set from the link while its email was still being sent', async () => {
+    sent.mockImplementation(async (mail: Mail) => {
+      expect((await post('/redeem', { token: linkIn(mail), newPassword: 'Quick-pass-123' })).status).toBe(200);
+      return { messageId: 'test' };
+    });
+    const user = await newUser();
+    await signIn(user.username, 'Quick-pass-123');
+  });
+
+  it('tells the person a reset email is from an administrator and the old password has stopped working', async () => {
+    const user = await newUser();
+    await post('/redeem', { token: linkIn(mails()[0]!), newPassword: 'Chosen-pass-123' });
+    await write(adminAgent, 'post', `/api/v2/users/${user.id}/reset-password`).send({});
+    const reset = mails().at(-1)!;
+    expect(reset.text).toMatch(/administrator has reset/);
+    expect(reset.text).not.toMatch(/will not change/);
+  });
 });
 
 describe('rate limits', () => {
